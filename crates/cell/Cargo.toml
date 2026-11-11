@@ -1,0 +1,12 @@
+[package]
+name = "aetherion-cell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Aetherion local intelligence cell: decision ladder, policy, audit."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+aetherion-event = { path = "../event" }
+aetherion-infer = { path = "../infer" }

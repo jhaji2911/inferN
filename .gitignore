@@ -1,0 +1,23 @@
+# Rust
+/target
+/data
+
+# Node / Vite
+/app/node_modules
+/app/dist
+
+# Tauri
+/app/src-tauri/target
+/app/src-tauri/gen
+
+# Android
+/android/.gradle
+/android/app/build
+/android/build
+/android/local.properties
+/app/android
+/app/src-tauri/gen/android
+
+# misc
+.DS_Store
+*.log
