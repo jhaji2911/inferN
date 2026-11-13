@@ -8,10 +8,12 @@ pub fn status<R: Runtime>(handle: &PluginHandle<R>) -> Result<String, String> {
         return Ok(format!("unavailable: {text}"));
     }
     if value.get("available").and_then(|a| a.as_bool()).unwrap_or(false) {
-        Ok("available".into())
-    } else {
-        Ok("unavailable".into())
+        return Ok("available".into());
     }
+    if let Some(detail) = value.get("detail").and_then(|d| d.as_str()) {
+        return Ok(format!("unavailable: {detail}"));
+    }
+    Ok("unavailable".into())
 }
 
 pub fn generate<R: Runtime>(handle: &PluginHandle<R>, prompt: &str) -> Result<String, String> {

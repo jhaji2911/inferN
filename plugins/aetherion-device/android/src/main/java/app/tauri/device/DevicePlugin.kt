@@ -32,6 +32,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var downloading = false
 
     override fun load(webView: WebView) {
         super.load(webView)
@@ -49,29 +50,44 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun status(invoke: Invoke) {
-        val ret = JSObject()
-        try {
-            val model = Generation.getClient()
-            when (runBlocking { model.checkStatus() }) {
-                FeatureStatus.AVAILABLE -> ret.put("available", true)
-                FeatureStatus.DOWNLOADABLE -> {
-                    ret.put("available", false)
-                    ret.put("detail", "Gemini Nano is downloadable but not installed")
+        scope.launch(Dispatchers.IO) {
+            val ret = JSObject()
+            try {
+                val model = Generation.getClient()
+                when (runBlocking { model.checkStatus() }) {
+                    FeatureStatus.AVAILABLE -> ret.put("available", true)
+                    FeatureStatus.DOWNLOADABLE -> {
+                        // Kick off the Gemini Nano download once; report progress on
+                        // the next status refresh. AICore manages the transfer.
+                        if (!downloading) {
+                            downloading = true
+                            launch {
+                                try {
+                                    model.download().collect { }
+                                } catch (_: Exception) {
+                                } finally {
+                                    downloading = false
+                                }
+                            }
+                        }
+                        ret.put("available", false)
+                        ret.put("detail", "downloadable; download started")
+                    }
+                    FeatureStatus.DOWNLOADING -> {
+                        ret.put("available", false)
+                        ret.put("detail", "Gemini Nano is downloading")
+                    }
+                    else -> {
+                        ret.put("available", false)
+                        ret.put("detail", "Gemini Nano unavailable on this device")
+                    }
                 }
-                FeatureStatus.DOWNLOADING -> {
-                    ret.put("available", false)
-                    ret.put("detail", "Gemini Nano is downloading")
-                }
-                else -> {
-                    ret.put("available", false)
-                    ret.put("detail", "Gemini Nano unavailable on this device")
-                }
+            } catch (e: Exception) {
+                ret.put("available", false)
+                ret.put("error", e.message ?: "AICore not accessible")
             }
-        } catch (e: Exception) {
-            ret.put("available", false)
-            ret.put("error", e.message ?: "AICore not accessible")
+            invoke.resolve(ret)
         }
-        invoke.resolve(ret)
     }
 
     @Command
