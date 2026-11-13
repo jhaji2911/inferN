@@ -17,7 +17,8 @@ impl OllamaProvider {
 
     pub fn from_env() -> Self {
         let base = std::env::var("AETHERION_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-        Self::new(base, std::env::var("AETHERION_OLLAMA_MODEL").ok())
+        let model = std::env::var("AETHERION_OLLAMA_MODEL").ok().unwrap_or_else(|| "qwen3:4b".into());
+        Self::new(base, Some(model))
     }
 
     fn agent(timeout: Duration) -> ureq::Agent {

@@ -18,6 +18,10 @@
 /app/android
 /app/src-tauri/gen/android
 
+# Tauri plugin generated artifacts
+plugins/*/android/build/
+plugins/*/android/.tauri/
+
 # misc
 .DS_Store
 *.log

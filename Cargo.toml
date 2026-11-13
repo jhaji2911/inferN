@@ -9,6 +9,7 @@ members = [
     "crates/server",
     "crates/client",
     "crates/mesh",
+    "plugins/aetherion-device",
 ]
 
 [workspace.package]
