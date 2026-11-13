@@ -1,23 +1,28 @@
 // Tauri 2 entrypoint — shared by desktop and mobile builds.
 //
-// The app hosts a mesh node so the device participates in discovery, pairing,
-// and shared inference. On Android it exposes AICore / Gemini Nano as an
-// on-device provider (through the device plugin) so the desktop can route
-// requests to the phone's NPU.
+// On mobile the app is an ENDPOINT: it hosts a mesh node that advertises its
+// on-device providers (AICore / Gemini Nano) so paired devices can route to it.
 //
-// The node starts on the async runtime, never on the main thread: provider
-// probing (Ollama timeouts, AICore status) must not block UI startup.
+// On desktop the app is the CONSOLE: it does not start a node. The node lives in
+// the `aetherion-server` cell, and the UI talks to it over HTTP. Starting a node
+// here too would create a second, conflicting node on the same machine.
 
-use std::sync::Arc;
 use tauri::Manager;
 
+#[cfg(mobile)]
+use std::sync::Arc;
+
+#[cfg(mobile)]
 mod aicore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(aetherion_device::init())
-        .setup(|app| {
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default().plugin(aetherion_device::init());
+
+    #[cfg(mobile)]
+    {
+        builder = builder.setup(|app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let data_dir = handle
@@ -25,18 +30,10 @@ pub fn run() {
                     .app_data_dir()
                     .unwrap_or_else(|_| std::env::temp_dir());
 
-                let mut cfg = aetherion_mesh::NodeConfig::new(data_dir.join("mesh"), "phone");
-                #[cfg(target_os = "android")]
-                {
-                    cfg.discovery = true;
-                }
-
+                let cfg = aetherion_mesh::NodeConfig::new(data_dir.join("mesh"), "phone");
                 let mut providers: Vec<Arc<dyn aetherion_mesh::Provider>> = vec![];
-                #[cfg(target_os = "android")]
-                {
-                    if let Ok(device) = aetherion_device::get(&handle) {
-                        providers.push(Arc::new(aicore::provider(device)));
-                    }
+                if let Ok(device) = aetherion_device::get(&handle) {
+                    providers.push(Arc::new(aicore::provider(device)));
                 }
 
                 match aetherion_mesh::Node::start(cfg, providers).await {
@@ -49,7 +46,10 @@ pub fn run() {
                 }
             });
             Ok(())
-        })
+        });
+    }
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

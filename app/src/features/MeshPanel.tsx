@@ -7,6 +7,8 @@ export function MeshPanel() {
   const [code, setCode] = useState("");
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [manualAddr, setManualAddr] = useState("");
+  const [manualCode, setManualCode] = useState("");
 
   async function refresh() {
     try {
@@ -46,6 +48,21 @@ export function MeshPanel() {
   async function forget(nodeId: string) {
     await mesh.forget(nodeId);
     await refresh();
+  }
+
+  async function pairManual() {
+    if (!manualAddr.trim() || !manualCode.trim()) return;
+    setBusy(true);
+    setPairingError(null);
+    try {
+      await mesh.pair([manualAddr.trim()], manualCode.trim());
+      setManualCode("");
+      await refresh();
+    } catch (e) {
+      setPairingError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (!snapshot) {
@@ -115,6 +132,37 @@ export function MeshPanel() {
           <Text size="small" muted>
             To pair with a nearby device, enter the code that device is showing.
           </Text>
+        </Stack>
+      </Card>
+
+      <Card>
+        <Stack gap="var(--space-3)">
+          <Title>Pair by address</Title>
+          <Text size="small" muted>
+            If a device is not discovered automatically, enter its address and the code it is showing. Over USB use
+            <code> 127.0.0.1:7788 </code> with the matching <code>adb forward</code>/<code>adb reverse</code>.
+          </Text>
+          <div className="row wrap" style={{ gap: "var(--space-2)" }}>
+            <Input
+              placeholder="192.168.1.8:7777"
+              value={manualAddr}
+              onChange={(e) => setManualAddr(e.target.value)}
+            />
+            <Input
+              placeholder="code"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              style={{ width: 100 }}
+            />
+            <Button
+              variant="secondary"
+              disabled={!manualAddr.trim() || !manualCode.trim() || busy}
+              onClick={() => void pairManual()}
+            >
+              Pair
+            </Button>
+          </div>
+          {pairingError && <Text size="small" muted>{pairingError}</Text>}
         </Stack>
       </Card>
 

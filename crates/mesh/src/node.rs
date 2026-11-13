@@ -320,6 +320,7 @@ impl Node {
                 let _ = tokio::task::spawn_blocking(move || {
                     n.refresh_local();
                     n.refresh_peers();
+                    n.prune_discovery();
                 })
                 .await;
             }
@@ -475,8 +476,7 @@ impl Node {
         }
     }
 
-    fn on_lost(&self, fullname: &str) {
-        let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+    fn on_lost(&self, fullname: &str) {        let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
         let id = map.iter().find(|(_, d)| d.fullname == fullname).map(|(id, _)| id.clone());
         if let Some(id) = id {
             if let Some(entry) = map.remove(&id) {
@@ -596,8 +596,27 @@ impl Node {
         Ok(removed)
     }
 
-    pub fn discovered_addrs(&self, node_id: &str) -> Vec<String> {
-        self.discovered
+    /// Drop discovery entries that have not been re-announced recently. mDNS
+    /// never sends a goodbye when a peer is killed, so dead nodes would linger.
+    fn prune_discovery(&self) {
+        let now = now_ms();
+        let mut gone = Vec::new();
+        {
+            let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+            map.retain(|_, d| {
+                let fresh = now.saturating_sub(d.last_seen) < 90_000;
+                if !fresh {
+                    gone.push(d.name.clone());
+                }
+                fresh
+            });
+        }
+        for name in gone {
+            self.emit("nearby", format!("{name} left the network"));
+        }
+    }
+
+    pub fn discovered_addrs(&self, node_id: &str) -> Vec<String> {        self.discovered
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(node_id)
