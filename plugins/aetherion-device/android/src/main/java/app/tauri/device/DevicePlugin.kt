@@ -58,6 +58,7 @@ class BleAdvertiseArgs {
                 Manifest.permission.BLUETOOTH_ADVERTISE,
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.ACCESS_LOCAL_NETWORK,
             ],
             alias = "ble",
         )
@@ -146,13 +147,18 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
 
     // ---- BLE pairing peripheral --------------------------------------------
 
-    /** Android 12+ needs BLUETOOTH_ADVERTISE/CONNECT granted at runtime. */
+    /** Android 12+ needs BLUETOOTH_ADVERTISE/CONNECT at runtime, and Android 17
+     *  gates all local-network sockets behind ACCESS_LOCAL_NETWORK. */
     private fun missingBlePermissions(): List<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyList()
-        return listOf(
-            Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        ).filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val required = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            required += Manifest.permission.BLUETOOTH_ADVERTISE
+            required += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT >= 37) {
+            required += Manifest.permission.ACCESS_LOCAL_NETWORK
+        }
+        return required.filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     }
 
     private fun chunkUuid(index: Int): UUID =

@@ -95,6 +95,9 @@ impl Provider for OllamaProvider {
         let mut body = json!({
             "model": model,
             "stream": false,
+            // qwen3 and other hybrid-reasoning models otherwise spend the whole
+            // token budget in `thinking` and return an empty `content`.
+            "think": false,
             "messages": [
                 {"role": "system", "content": prompt::SYSTEM},
                 {"role": "user", "content": prompt::user_message(req, Some(24_000))},
@@ -108,7 +111,11 @@ impl Provider for OllamaProvider {
             .send_json(body)
             .map_err(|e| ProviderError::Failed(format!("Ollama request failed: {e}")))?;
         let value: Value = resp.into_json().map_err(|e| ProviderError::Failed(e.to_string()))?;
-        let text = value["message"]["content"].as_str().unwrap_or("").trim().to_string();
+        let message = &value["message"];
+        let content = message["content"].as_str().unwrap_or("").trim();
+        // Models that cannot disable thinking put everything in `thinking`.
+        let thinking = message["thinking"].as_str().unwrap_or("").trim();
+        let text = if content.is_empty() { thinking } else { content }.to_string();
         if text.is_empty() {
             return Err(ProviderError::Failed("Ollama returned no text".into()));
         }

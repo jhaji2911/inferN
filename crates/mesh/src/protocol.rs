@@ -32,6 +32,11 @@ pub struct SignedDescriptor {
     /// Unsigned hint: whether the node currently accepts pairing.
     #[serde(default)]
     pub pairing_open: bool,
+    /// Unsigned hint: addresses where this node's AMP port is reachable.
+    /// Addresses are already public via discovery; they are a hint, never part
+    /// of the signature.
+    #[serde(default)]
+    pub addrs: Vec<String>,
 }
 
 impl SignedDescriptor {

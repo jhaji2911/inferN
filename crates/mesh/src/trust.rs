@@ -13,6 +13,11 @@ pub struct TrustedPeer {
     pub paired_at: u64,
     #[serde(default)]
     pub last_addr: Option<String>,
+    /// Every address this peer was known at, tried in order. A peer reached
+    /// through a USB tunnel also advertises its LAN address, so the link keeps
+    /// working after the tunnel is gone.
+    #[serde(default)]
+    pub addrs: Vec<String>,
 }
 
 pub struct TrustStore {

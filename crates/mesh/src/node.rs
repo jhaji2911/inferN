@@ -197,6 +197,9 @@ struct PairSession {
     key: Vec<u8>,
     initiator_id: String,
     initiator_name: String,
+    /// Where the initiator says its AMP port is reachable, so the responder can
+    /// dial back even when discovery does not cross the network.
+    initiator_addrs: Vec<String>,
     created: Instant,
 }
 
@@ -357,7 +360,25 @@ impl Node {
         };
         let signature = self.identity.sign(descriptor.canonical().as_bytes());
         let pairing_open = self.pairing_view().is_some();
-        SignedDescriptor { descriptor, signature, pairing_open }
+        SignedDescriptor {
+            descriptor,
+            signature,
+            pairing_open,
+            addrs: self.local_addrs(),
+        }
+    }
+
+    /// IPv4 addresses where this node's AMP port listens, loopback excluded.
+    pub fn local_addrs(&self) -> Vec<String> {
+        if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| !i.is_loopback())
+            .filter_map(|i| match i.ip() {
+                IpAddr::V4(ip) => Some(format!("{ip}:{}", self.port)),
+                IpAddr::V6(_) => None,
+            })
+            .collect()
     }
 
     // ---- local providers ------------------------------------------------------
@@ -572,6 +593,9 @@ impl Node {
             psk: pairing::derive_psk(&key, self.id(), &responder_id),
             paired_at: now_ms(),
             last_addr: Some(addr.to_string()),
+            addrs: std::iter::once(addr.to_string())
+                .chain(responder.addrs.iter().cloned())
+                .collect(),
         };
         self.trust
             .lock()
@@ -629,9 +653,9 @@ impl Node {
 
     fn peer_addrs(&self, peer: &TrustedPeer) -> Vec<String> {
         let mut addrs = self.discovered_addrs(&peer.node_id);
-        if let Some(last) = &peer.last_addr {
-            if !addrs.contains(last) {
-                addrs.push(last.clone());
+        for candidate in peer.addrs.iter().chain(peer.last_addr.iter()) {
+            if !addrs.contains(candidate) {
+                addrs.push(candidate.clone());
             }
         }
         addrs
@@ -760,15 +784,7 @@ impl Node {
     // ---- snapshot ------------------------------------------------------------
 
     pub fn snapshot(&self) -> Snapshot {
-        let addrs = if_addrs::get_if_addrs()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|i| !i.is_loopback())
-            .filter_map(|i| match i.ip() {
-                IpAddr::V4(ip) => Some(format!("{ip}:{}", self.port)),
-                IpAddr::V6(_) => None,
-            })
-            .collect();
+        let addrs = self.local_addrs();
         let me = SelfView {
             node_id: self.id().to_string(),
             name: self.cfg.name.clone(),
@@ -1128,6 +1144,7 @@ async fn h_pair_start(
             key,
             initiator_id,
             initiator_name: clean_label(&req.initiator.descriptor.name, 48),
+            initiator_addrs: req.initiator.addrs.clone(),
             created: Instant::now(),
         },
     );
@@ -1168,7 +1185,8 @@ async fn h_pair_finish(
         name: session.initiator_name.clone(),
         psk: pairing::derive_psk(&session.key, &session.initiator_id, n.id()),
         paired_at: now_ms(),
-        last_addr: None,
+        last_addr: session.initiator_addrs.first().cloned(),
+        addrs: session.initiator_addrs.clone(),
     };
     n.trust
         .lock()

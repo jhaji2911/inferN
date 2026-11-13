@@ -26,6 +26,19 @@ export function MeshPanel() {
     return () => clearInterval(timer);
   }, []);
 
+  // Opening Mesh is the moment local-network access matters: discovery, pairing
+  // and routing all use LAN sockets, which Android 17 blocks until granted.
+  useEffect(() => {
+    if (!IS_ANDROID) return;
+    let cancelled = false;
+    void requestBlePermissions().then((problem) => {
+      if (!cancelled && problem) setBleStatus(problem);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function openPairing() {
     await mesh.pairingOpen();
     await refresh();
@@ -125,10 +138,11 @@ export function MeshPanel() {
       setPairingError("That device did not send a pairing code. Try advertising again.");
       return;
     }
-    // The advertised address depends on the phone being reachable on the LAN.
-    // When it is cabled over USB, `adb forward tcp:7788 tcp:7777` gives a path
-    // that works even when the access point isolates clients.
-    const candidates = addrs.length ? [...addrs, "127.0.0.1:7788"] : ["127.0.0.1:7788"];
+    // When the phone is cabled over USB, `adb forward tcp:7788 tcp:7777` gives a
+    // path that works even if the access point isolates clients. Try it first:
+    // an absent tunnel refuses instantly, while a dead LAN address waits for a
+    // timeout.
+    const candidates = ["127.0.0.1:7788", ...addrs];
     setBusy(true);
     setPairingError(null);
     try {
