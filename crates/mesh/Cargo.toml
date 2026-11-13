@@ -1,0 +1,28 @@
+[package]
+name = "aetherion-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Aetherion Mesh Protocol (AMP/1): discovery, PAKE pairing, sealed transport and shared-inference routing."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+axum = "0.7"
+ureq = { version = "2", default-features = false, features = ["json"] }
+mdns-sd = "0.21"
+if-addrs = "0.15"
+spake2 = "0.4"
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+
+[[bin]]
+name = "aetherion-node"
+path = "src/bin/aetherion-node.rs"

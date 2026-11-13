@@ -1,12 +1,13 @@
-// A small, in-app retrieval store. Phase 1 uses a naive term-frequency embedder
-// so it runs anywhere (browser, Tauri desktop, mobile) with no model download.
-// The `Embedder` interface is the seam for a real model (e.g. Ollama embeddings
-// on the desktop).
+// Local procedure retrieval. This MVP uses TF-IDF + cosine similarity (no network,
+// no fabricated embedding model). The document store persists in localStorage on
+// desktop and mobile WebViews. The interface can later be replaced by a compact
+// on-device embedding model without changing the screen contract.
 
 export interface Document {
   id: string;
   title: string;
   body: string;
+  updatedAt: number;
 }
 
 export interface ScoredDocument {
@@ -14,82 +15,118 @@ export interface ScoredDocument {
   score: number;
 }
 
-export interface Embedder {
-  embed(text: string): Promise<number[]>;
-}
+const STOP = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
+  "of", "on", "or", "that", "the", "this", "to", "was", "were", "what", "when", "with",
+]);
 
-const STOP = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "is", "for", "with"]);
-
-function tokenize(text: string): string[] {
+function tokens(text: string): string[] {
   return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .toLocaleLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
-    .filter((t) => t.length > 1 && !STOP.has(t));
+    .filter((word) => word.length > 1 && !STOP.has(word));
 }
 
-function cosine(a: number[], b: number[]): number {
+function cosine(a: Map<string, number>, b: Map<string, number>): number {
   let dot = 0;
-  let na = 0;
-  let nb = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += (a[i] ?? 0) * (b[i] ?? 0);
-    na += (a[i] ?? 0) ** 2;
-    nb += (b[i] ?? 0) ** 2;
-  }
-  if (!na || !nb) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  let normA = 0;
+  let normB = 0;
+  for (const value of a.values()) normA += value * value;
+  for (const value of b.values()) normB += value * value;
+  for (const [term, value] of a) dot += value * (b.get(term) ?? 0);
+  return normA && normB ? dot / (Math.sqrt(normA) * Math.sqrt(normB)) : 0;
 }
 
-/** Bag-of-words embedder — good enough to demo retrieval, no model needed. */
-export class BagOfWordsEmbedder implements Embedder {
-  private vocab = new Map<string, number>();
-
-  private index(tokens: string[]): number[] {
-    const vec = new Array(this.vocab.size).fill(0);
-    for (const t of tokens) {
-      const i = this.vocab.get(t);
-      if (i !== undefined) vec[i] += 1;
+function tfidf(allTokens: string[][]): Map<string, number>[] {
+  const documentFrequency = new Map<string, number>();
+  for (const words of allTokens) {
+    for (const term of new Set(words)) {
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
     }
-    return vec;
   }
-
-  async embed(text: string): Promise<number[]> {
-    for (const t of tokenize(text)) {
-      if (!this.vocab.has(t)) this.vocab.set(t, this.vocab.size);
+  const count = Math.max(1, allTokens.length);
+  return allTokens.map((words) => {
+    const frequencies = new Map<string, number>();
+    for (const term of words) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+    const vector = new Map<string, number>();
+    for (const [term, frequency] of frequencies) {
+      const idf = Math.log(1 + count / (1 + (documentFrequency.get(term) ?? 0)));
+      vector.set(term, (1 + Math.log(frequency)) * idf);
     }
-    return this.index(tokenize(text));
-  }
+    return vector;
+  });
 }
 
 export class RetrievalStore {
   private documents: Document[] = [];
 
-  constructor(private embedder: Embedder) {}
+  constructor(private readonly storageKey = "aetherion-procedures-v1") {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(parsed)) this.documents = parsed;
+    } catch {
+      this.documents = [];
+    }
+  }
 
   list(): Document[] {
-    return this.documents;
+    return [...this.documents];
   }
 
-  async add(title: string, body: string): Promise<Document> {
-    const doc = { id: crypto.randomUUID(), title, body };
-    this.documents.push(doc);
-    return doc;
+  private persist(): void {
+    localStorage.setItem(this.storageKey, JSON.stringify(this.documents));
   }
 
-  async remove(id: string): Promise<void> {
-    this.documents = this.documents.filter((d) => d.id !== id);
+  add(title: string, body: string): Document {
+    const document = { id: crypto.randomUUID(), title, body, updatedAt: Date.now() };
+    this.documents = [...this.documents, document];
+    this.persist();
+    return document;
   }
 
-  async query(query: string, k = 3): Promise<ScoredDocument[]> {
-    if (this.documents.length === 0) return [];
-    const qv = await this.embedder.embed(query);
-    const scored = await Promise.all(
-      this.documents.map(async (document) => {
-        const dv = await this.embedder.embed(document.body);
-        return { document, score: cosine(qv, dv) };
-      }),
-    );
-    return scored.sort((a, b) => b.score - a.score).slice(0, k);
+  remove(id: string): void {
+    this.documents = this.documents.filter((document) => document.id !== id);
+    this.persist();
   }
+
+  search(query: string, limit = 4): ScoredDocument[] {
+    if (!query.trim() || this.documents.length === 0) return [];
+    const queryTokens = tokens(query);
+    const documentTokens = this.documents.map((document) => tokens(`${document.title} ${document.body}`));
+    const vectors = tfidf([...documentTokens, queryTokens]);
+    const queryVector = vectors[vectors.length - 1];
+    return this.documents
+      .map((document, index) => ({ document, score: cosine(queryVector, vectors[index]) }))
+      .filter((item) => item.score > 0)
+      .sort((left, right) => right.score - left.score)
+      .slice(0, limit);
+  }
+}
+
+const DEFAULT_PROCEDURES: Array<Pick<Document, "title" | "body">> = [
+  {
+    title: "Cold-chain high temperature",
+    body: "If a refrigerated zone exceeds 4.0 °C, notify the operator and schedule an inspection of the compressor and door seals.",
+  },
+  {
+    title: "Irrigation pressure drop",
+    body: "A sustained pressure drop below 30 kPa across an irrigation line indicates a leak or blocked filter; close the zone valve and inspect.",
+  },
+];
+
+let sharedStore: RetrievalStore | undefined;
+
+/** The app-wide local procedure store; seed safe demo procedures on first launch. */
+export function getProcedureStore(): RetrievalStore {
+  if (!sharedStore) {
+    sharedStore = new RetrievalStore();
+    if (sharedStore.list().length === 0) {
+      for (const procedure of DEFAULT_PROCEDURES) {
+        sharedStore.add(procedure.title, procedure.body);
+      }
+    }
+  }
+  return sharedStore;
 }

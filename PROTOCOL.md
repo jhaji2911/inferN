@@ -13,6 +13,8 @@ MQTT/NATS over mTLS); the endpoints and message shapes stay the same.
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
 | GET | `/health` | — | `200 {"status":"ok"}` |
+| GET | `/inference/health` | — | `200` OpenCode CLI availability; loopback only |
+| POST | `/inference` | `{"prompt":"...","context":[{"title":"...","body":"...","score":0.8}]}` | `200 {"provider":"opencode","text":"..."}`; loopback only |
 | POST | `/ingest` | `SignedEvent` (JSON) | `200` `Decision` (JSON), or `400` on malformed body |
 | GET | `/audit` | — | `200` newline-delimited JSON audit entries |
 | POST | `/enroll` | `Device` (JSON) | `200 {"status":"enrolled"}` or `400` |
@@ -50,6 +52,17 @@ device never enrolls itself.
 
 The registry and the audit log persist to disk (`data/`), so authorization and
 the audit trail survive a restart.
+
+## App inference
+
+The desktop and Android Console use `/inference`; the cell invokes `opencode run`
+with the project-local `aetherion-inference` agent, whose permissions deny tools.
+The app retrieves procedure excerpts locally and sends only the question plus
+those excerpts. The route intentionally accepts loopback traffic only in this
+beta. For Android over USB, use `adb reverse tcp:8080 tcp:8080`; do not expose
+this unauthenticated route to a LAN. The server discovers `opencode` on `PATH`
+or accepts an explicit binary path via `AETHERION_OPENCODE_BIN`. Optional model
+override: `AETHERION_OPENCODE_MODEL=provider/model`.
 
 **Operator enrollment flow:**
 

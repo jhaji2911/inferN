@@ -308,6 +308,23 @@ cargo run -p aetherion-demo
 
 The deterministic stub stands in for a real local model so the pipeline is testable before any model download; a real model implements the same `Inference` trait later.
 
+### Desktop/mobile Console
+
+`app/` is the shared React + TypeScript interface wrapped by Tauri 2 for desktop and Android. It includes the Overview dashboard, an OpenCode-backed inference panel, a locally persisted procedure library with TF-IDF retrieval, and light/dark themes. The cell's `POST /inference` route invokes the installed OpenCode CLI using the `aetherion-inference` agent (tools denied); only matching procedure excerpts and the operator's question are passed to it. The endpoint is loopback-only in this beta. Android development uses `adb reverse tcp:8080 tcp:8080` so the phone reaches the laptop cell over USB.
+
+```bash
+# desktop
+cargo run -p aetherion-server
+cd app && npm run tauri dev
+
+# Android (requires Android SDK/NDK, rustup Android target, Java 17, connected device)
+cd app && npm run tauri android init
+adb reverse tcp:8080 tcp:8080
+npm run tauri android dev
+```
+
+The beta's procedure retrieval is local lexical TF-IDF, not a neural embedding model. OpenCode supplies the answer generation; the retrieval library stays on the device.
+
 ## Reusable references
 
 ### Mesh-LLM

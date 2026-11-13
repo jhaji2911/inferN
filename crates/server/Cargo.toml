@@ -9,6 +9,7 @@ description = "HTTP server exposing the Aetherion cell to LAN endpoints."
 aetherion-cell = { path = "../cell" }
 aetherion-event = { path = "../event" }
 aetherion-infer = { path = "../infer" }
+aetherion-mesh = { path = "../mesh" }
 axum = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tower-http = { version = "0.5", features = ["cors"] }

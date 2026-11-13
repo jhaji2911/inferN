@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  BagOfWordsEmbedder,
-  RetrievalStore,
+  getProcedureStore,
   type Document,
   type ScoredDocument,
 } from "../lib/rag";
 import { Badge, Button, Card, Input, Stack, Text, TextArea, Title } from "../design/components";
 
-const store = new RetrievalStore(new BagOfWordsEmbedder());
+const store = getProcedureStore();
 
 export function KnowledgePanel() {
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -15,27 +14,14 @@ export function KnowledgePanel() {
   const [body, setBody] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ScoredDocument[]>([]);
-  const seeded = useRef(false);
 
   useEffect(() => {
-    if (seeded.current) return;
-    seeded.current = true;
-    (async () => {
-      await store.add(
-        "Cold-chain high temperature",
-        "If a refrigerated zone exceeds 4.0 °C, notify the operator and schedule an inspection of the compressor and door seals.",
-      );
-      await store.add(
-        "Irrigation pressure drop",
-        "A sustained pressure drop below 30 kPa across an irrigation line indicates a leak or blocked filter; close the zone valve and inspect.",
-      );
-      setDocuments(store.list());
-    })();
+    setDocuments(store.list());
   }, []);
 
   async function ingest() {
     if (!title.trim() || !body.trim()) return;
-    await store.add(title.trim(), body.trim());
+    store.add(title.trim(), body.trim());
     setTitle("");
     setBody("");
     setDocuments(store.list());
@@ -43,7 +29,7 @@ export function KnowledgePanel() {
 
   async function search() {
     if (!query.trim()) return;
-    setResults(await store.query(query.trim(), 3));
+    setResults(store.search(query.trim(), 3));
   }
 
   return (
@@ -51,8 +37,7 @@ export function KnowledgePanel() {
       <Stack gap="var(--space-2)">
         <h1 style={{ fontSize: 22 }}>Knowledge</h1>
         <Text muted>
-          Local retrieval over site procedures. Phase 1 uses an in-app embedder —
-          swap in Ollama embeddings on the desktop for real semantic search.
+          Add local procedures; Aetherion retrieves relevant excerpts before sending a question to OpenCode. The procedure library stays on this device.
         </Text>
       </Stack>
 
@@ -108,7 +93,7 @@ export function KnowledgePanel() {
               <Button
                 variant="ghost"
                 onClick={async () => {
-                  await store.remove(d.id);
+                  store.remove(d.id);
                   setDocuments(store.list());
                 }}
               >

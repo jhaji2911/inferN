@@ -1,0 +1,4 @@
+[target.aarch64-linux-android]
+# Android 15+ devices may use 16 KB pages. Tauri invokes Cargo from app/,
+# so keep this config here to ensure the arm64 Rust shared library is aligned.
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

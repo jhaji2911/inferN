@@ -4,13 +4,15 @@ import { Button, Text } from "./design/components";
 import { Dashboard } from "./features/Dashboard";
 import { InferencePanel } from "./features/InferencePanel";
 import { KnowledgePanel } from "./features/KnowledgePanel";
+import { MeshPanel } from "./features/MeshPanel";
 
-type View = "overview" | "inference" | "knowledge";
+type View = "overview" | "inference" | "knowledge" | "mesh";
 
 const NAV: { id: View; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "inference", label: "Inference" },
   { id: "knowledge", label: "Knowledge" },
+  { id: "mesh", label: "Mesh" },
 ];
 
 export default function App() {
@@ -42,6 +44,7 @@ export default function App() {
           {view === "overview" && <Dashboard />}
           {view === "inference" && <InferencePanel />}
           {view === "knowledge" && <KnowledgePanel />}
+          {view === "mesh" && <MeshPanel />}
         </div>
       </main>
 

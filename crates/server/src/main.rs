@@ -1,6 +1,9 @@
-//! Aetherion cell HTTP server with durable state: the device allowlist and the
-//! audit log persist to disk, and endpoints support operator enrollment and
-//! revocation. For the proof this is plain HTTP; production moves to mTLS.
+//! Aetherion cell: HTTP server with durable state, plus an embedded mesh node.
+//!
+//! The cell serves the device/audit API, and nests the mesh control API under
+//! `/mesh` so one process exposes both the operational picture and shared
+//! inference. The mesh peer protocol listens on its own port, advertised via
+//! mDNS.
 
 use std::fs;
 use std::io::Write;
@@ -11,9 +14,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aetherion_cell::{AuditLog, Cell, Decision, Device, DeviceRegistry, Policy, Procedure};
 use aetherion_event::{SignedEvent, ThresholdRule};
 use aetherion_infer::DeterministicInfer;
+use aetherion_mesh::{node::control_router, Node, NodeConfig, OllamaProvider, OpenCodeProvider, Provider};
 use axum::http::StatusCode;
 use axum::{
-    extract::State,
+    extract::{FromRef, State},
     routing::{get, post},
     Json, Router,
 };
@@ -75,14 +79,21 @@ fn build_cell(registry: DeviceRegistry, audit: AuditLog) -> Cell<DeterministicIn
     cell
 }
 
+#[derive(Clone)]
 struct AppState {
-    cell: Mutex<Cell<DeterministicInfer>>,
-    persisted_audit: Mutex<usize>,
+    cell: Arc<Mutex<Cell<DeterministicInfer>>>,
+    persisted_audit: Arc<Mutex<usize>>,
     registry_path: PathBuf,
     audit_path: PathBuf,
+    node: Arc<Node>,
 }
 
-type Shared = Arc<AppState>;
+impl FromRef<AppState> for Arc<Node> {
+    fn from_ref(state: &AppState) -> Self {
+        state.node.clone()
+    }
+}
+
 
 #[derive(Deserialize)]
 struct RevokeReq {
@@ -99,12 +110,23 @@ async fn main() {
     let audit_log = load_audit(&audit_path);
     let persisted = audit_log.entries.len();
 
-    let state: Shared = Arc::new(AppState {
-        cell: Mutex::new(build_cell(registry, audit_log)),
-        persisted_audit: Mutex::new(persisted),
+    let cell = Arc::new(Mutex::new(build_cell(registry, audit_log)));
+
+    let mut providers: Vec<Arc<dyn Provider>> = vec![Arc::new(OllamaProvider::from_env())];
+    if let Some(opencode) = OpenCodeProvider::discover(&std::env::current_dir().unwrap_or_default()) {
+        providers.push(Arc::new(opencode));
+    }
+    let node = Node::start(NodeConfig::new(dir.join("mesh"), "aetherion-cell"), providers)
+        .await
+        .expect("start mesh node");
+
+    let state = AppState {
+        cell,
+        persisted_audit: Arc::new(Mutex::new(persisted)),
         registry_path,
         audit_path,
-    });
+        node,
+    };
 
     let app = Router::new()
         .route("/health", get(health))
@@ -113,6 +135,7 @@ async fn main() {
         .route("/enroll", post(enroll))
         .route("/revoke", post(revoke))
         .route("/devices", get(devices))
+        .nest("/mesh", control_router())
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state);
 
@@ -132,7 +155,7 @@ async fn health() -> Json<serde_json::Value> {
 }
 
 async fn ingest(
-    State(state): State<Shared>,
+    State(state): State<AppState>,
     Json(event): Json<SignedEvent>,
 ) -> Json<Decision> {
     let mut cell = state.cell.lock().expect("cell lock");
@@ -164,34 +187,36 @@ async fn ingest(
     Json(decision)
 }
 
-async fn audit(State(state): State<Shared>) -> String {
+async fn audit(State(state): State<AppState>) -> String {
     state.cell.lock().expect("cell lock").audit_log().to_json_lines()
 }
 
-async fn devices(State(state): State<Shared>) -> Json<Vec<Device>> {
+async fn devices(State(state): State<AppState>) -> Json<Vec<Device>> {
     Json(state.cell.lock().expect("cell lock").devices().to_vec())
 }
 
 async fn enroll(
-    State(state): State<Shared>,
+    State(state): State<AppState>,
     Json(device): Json<Device>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let mut cell = state.cell.lock().expect("cell lock");
     cell.register_device(device)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let json = serde_json::to_string_pretty(cell.devices()).expect("serialize registry");
-    atomic_write(&state.registry_path, &json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    atomic_write(&state.registry_path, &json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(serde_json::json!({ "status": "enrolled" })))
 }
 
 async fn revoke(
-    State(state): State<Shared>,
+    State(state): State<AppState>,
     Json(req): Json<RevokeReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let mut cell = state.cell.lock().expect("cell lock");
     cell.revoke_device(&req.device_id)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let json = serde_json::to_string_pretty(cell.devices()).expect("serialize registry");
-    atomic_write(&state.registry_path, &json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    atomic_write(&state.registry_path, &json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(serde_json::json!({ "status": "revoked" })))
 }
