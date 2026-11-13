@@ -194,6 +194,8 @@ h1, h2, h3, h4 {
 }
 .t-mono {
   font-family: var(--font-mono);
+  /* Node IDs and addresses are long: wrap them instead of widening the card. */
+  overflow-wrap: anywhere;
 }
 
 /* ---- input ---- */

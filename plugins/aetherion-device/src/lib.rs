@@ -1,13 +1,24 @@
-//! Aetherion device plugin: exposes AICore / Gemini Nano and holds the Wi-Fi
-//! MulticastLock so mDNS discovery works on Android.
+//! Aetherion device plugin: exposes AICore / Gemini Nano on Android and, for
+//! pairing, either advertises a BLE pairing payload (Android peripheral) or
+//! scans for one (desktop central).
 
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
     Manager, Runtime,
 };
 
+#[cfg(not(mobile))]
+mod desktop;
 #[cfg(mobile)]
 mod mobile;
+
+/// Result of a BLE pairing scan. `error` explains why nothing was found: no
+/// adapter, a disabled radio, or a denied Bluetooth permission.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ScanResult {
+    pub devices: Vec<serde_json::Value>,
+    pub error: Option<String>,
+}
 
 pub struct DevicePlugin<R: Runtime>(PluginHandle<R>);
 
@@ -43,10 +54,40 @@ impl<R: Runtime> DevicePlugin<R> {
             Err("on-device inference is only available on Android".into())
         }
     }
+
+    /// Advertise a pairing payload over BLE (phone).
+    pub fn advertise(&self, payload: &str) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::advertise(&self.0, payload);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, payload);
+            Err("BLE advertising is only available on Android".into())
+        }
+    }
+
+    pub fn advertise_stop(&self) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::advertise_stop(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Err("BLE advertising is only available on Android".into())
+        }
+    }
 }
 
-/// Registers the plugin. On Android this loads the Kotlin `DevicePlugin` and
-/// stores the handle as managed state.
+/// Scan for BLE pairing payloads (desktop).
+#[cfg(not(mobile))]
+pub async fn scan(timeout: std::time::Duration) -> ScanResult {
+    desktop::scan(timeout).await
+}
+
+/// Registers the plugin. On Android this loads the Kotlin `DevicePlugin`.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("device")
         .setup(|app, api| {

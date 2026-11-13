@@ -616,7 +616,8 @@ impl Node {
         }
     }
 
-    pub fn discovered_addrs(&self, node_id: &str) -> Vec<String> {        self.discovered
+    pub fn discovered_addrs(&self, node_id: &str) -> Vec<String> {
+        self.discovered
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(node_id)

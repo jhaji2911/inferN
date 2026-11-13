@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { mesh, type Snapshot } from "../lib/mesh";
+import { IS_ANDROID, mesh, requestBlePermissions, tauriCall, type Snapshot } from "../lib/mesh";
 import { Badge, Button, Card, Input, Stack, Text, Title } from "../design/components";
 
 export function MeshPanel() {
@@ -9,6 +9,8 @@ export function MeshPanel() {
   const [busy, setBusy] = useState(false);
   const [manualAddr, setManualAddr] = useState("");
   const [manualCode, setManualCode] = useState("");
+  const [bleFound, setBleFound] = useState<any[]>([]);
+  const [bleStatus, setBleStatus] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -60,6 +62,86 @@ export function MeshPanel() {
       await refresh();
     } catch (e) {
       setPairingError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bleAdvertise() {
+    setPairingError(null);
+    setBleStatus("requesting Bluetooth permission…");
+    const denied = await requestBlePermissions();
+    if (denied) {
+      setBleStatus(denied);
+      return;
+    }
+    try {
+      const snap = await mesh.state();
+      const pairing = await mesh.pairingOpen();
+      const payload = JSON.stringify({
+        v: 1,
+        node_id: snap.me.node_id,
+        name: snap.me.name,
+        addrs: snap.me.addrs,
+        code: pairing.code,
+      });
+      const { error } = await tauriCall<string>("ble_advertise", { payload });
+      if (error) {
+        setBleStatus(error);
+        return;
+      }
+      const addressWarning = snap.me.addrs.length
+        ? ""
+        : " — no Wi-Fi address on this phone, so the peer will need a USB tunnel";
+      setBleStatus(`advertising ${snap.me.name} · code ${pairing.code}${addressWarning}`);
+      await refresh();
+    } catch (e) {
+      setBleStatus(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function bleStop() {
+    const { error } = await tauriCall<string>("ble_stop");
+    setBleStatus(error ?? "stopped");
+  }
+
+  async function bleScan() {
+    setPairingError(null);
+    setBleStatus("scanning…");
+    const { value, error } = await tauriCall<{ devices: any[]; error?: string | null }>("ble_scan");
+    if (error) {
+      setBleStatus(error);
+      return;
+    }
+    const found = value?.devices ?? [];
+    setBleFound(found);
+    setBleStatus(value?.error ?? (found.length ? `${found.length} device(s) nearby` : "no pairing devices found"));
+  }
+
+  async function pairBle(payload: any) {
+    const addrs: string[] = payload.addrs ?? [];
+    const code: string = payload.code ?? "";
+    if (!code) {
+      setPairingError("That device did not send a pairing code. Try advertising again.");
+      return;
+    }
+    // The advertised address depends on the phone being reachable on the LAN.
+    // When it is cabled over USB, `adb forward tcp:7788 tcp:7777` gives a path
+    // that works even when the access point isolates clients.
+    const candidates = addrs.length ? [...addrs, "127.0.0.1:7788"] : ["127.0.0.1:7788"];
+    setBusy(true);
+    setPairingError(null);
+    try {
+      await mesh.pair(candidates, code);
+      setBleFound((current) => current.filter((p) => p.node_id !== payload.node_id));
+      await refresh();
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setPairingError(
+        addrs.length
+          ? detail
+          : `${detail}. The device advertised no network address; connect it over USB and run "adb forward tcp:7788 tcp:7777".`,
+      );
     } finally {
       setBusy(false);
     }
@@ -132,6 +214,43 @@ export function MeshPanel() {
           <Text size="small" muted>
             To pair with a nearby device, enter the code that device is showing.
           </Text>
+        </Stack>
+      </Card>
+
+      <Card>
+        <Stack gap="var(--space-3)">
+          <Title>BLE proximity</Title>
+          <Text size="small" muted>
+            Pair by being nearby — no code to type. On the phone, advertise; on the desktop, scan.
+          </Text>
+          <div className="row wrap" style={{ gap: "var(--space-2)" }}>
+            {IS_ANDROID ? (
+              <>
+                <Button variant="primary" onClick={() => void bleAdvertise()}>
+                  Advertise over BLE
+                </Button>
+                <Button variant="secondary" onClick={() => void bleStop()}>
+                  Stop
+                </Button>
+              </>
+            ) : (
+              <Button variant="primary" onClick={() => void bleScan()}>
+                Scan BLE
+              </Button>
+            )}
+            {bleStatus && <Badge tone="neutral">{bleStatus}</Badge>}
+          </div>
+          {bleFound.map((p, i) => (
+            <div key={i} className="panel-item">
+              <Stack gap="0" className="grow">
+                <Text>{p.name ?? "device"}</Text>
+                <Text size="small" muted>{(p.addrs ?? []).join(", ")}</Text>
+              </Stack>
+              <Button variant="secondary" disabled={busy} onClick={() => void pairBle(p)}>
+                Pair
+              </Button>
+            </div>
+          ))}
         </Stack>
       </Card>
 

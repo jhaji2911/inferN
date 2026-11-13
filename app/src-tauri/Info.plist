@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- CoreBluetooth refuses to scan without a usage description. -->
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Aetherion uses Bluetooth to find a nearby phone and pair with it, so there is no code to type.</string>
+  <key>NSBluetoothPeripheralUsageDescription</key>
+  <string>Aetherion uses Bluetooth to pair with nearby devices.</string>
+</dict>
+</plist>

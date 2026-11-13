@@ -3,7 +3,7 @@ name = "aetherion-device"
 version = "0.1.0-beta"
 edition = "2021"
 links = "aetherion-device"
-description = "Aetherion device plugin: exposes AICore / Gemini Nano and holds the mDNS MulticastLock on Android."
+description = "Aetherion device plugin: AICore on Android, BLE pairing payloads."
 
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]
@@ -15,3 +15,8 @@ tauri-plugin = { version = "2", features = ["build"] }
 tauri = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+btleplug = "0.13"
+uuid = "1"
+tokio = { version = "1", features = ["time"] }

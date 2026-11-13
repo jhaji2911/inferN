@@ -141,3 +141,48 @@ export const mesh = {
   infer: (request: InferRequest): Promise<InferOutcome> =>
     json("/infer", { method: "POST", body: JSON.stringify(request) }),
 };
+
+/** Invoke a Tauri command, or return null outside Tauri (browser). */
+export async function tauriInvoke<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
+  const { value } = await tauriCall<T>(cmd, args);
+  return value;
+}
+
+/** Invoke a Tauri command, keeping the failure message so the UI can show it. */
+export async function tauriCall<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<{ value: T | null; error: string | null }> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return { value: await invoke<T>(cmd, args), error: null };
+  } catch (e) {
+    return { value: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Ask Android for the Bluetooth permissions the pairing radio needs. Returns a
+ * description of the problem, or null when the request went through.
+ */
+export async function requestBlePermissions(): Promise<string | null> {
+  try {
+    const { requestPermissions } = await import("@tauri-apps/api/core");
+    const pending = requestPermissions("device") as Promise<Record<string, string>>;
+    // Never let a stuck platform prompt block the button.
+    const states = await Promise.race([
+      pending,
+      new Promise<Record<string, string>>((_, reject) =>
+        setTimeout(() => reject(new Error("permission request timed out")), 2500),
+      ),
+    ]);
+    const denied = Object.entries(states ?? {}).find(([, state]) => state !== "granted");
+    return denied ? `Bluetooth permission is ${denied[1]}` : null;
+  } catch {
+    // The native side requests it itself and reports a clear error if refused.
+    return null;
+  }
+}

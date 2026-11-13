@@ -1,12 +1,9 @@
 // Tauri 2 entrypoint — shared by desktop and mobile builds.
 //
-// On mobile the app is an ENDPOINT: it hosts a mesh node that advertises its
-// on-device providers (AICore / Gemini Nano) so paired devices can route to it.
-//
-// On desktop the app is the CONSOLE: it does not start a node. The node lives in
-// the `aetherion-server` cell, and the UI talks to it over HTTP. Starting a node
-// here too would create a second, conflicting node on the same machine.
+// Mobile = endpoint: hosts a mesh node (AICore provider) and can advertise a BLE
+// pairing payload. Desktop = console: no node, but it can scan BLE for a phone.
 
+#[cfg(mobile)]
 use tauri::Manager;
 
 #[cfg(mobile)]
@@ -15,10 +12,72 @@ use std::sync::Arc;
 #[cfg(mobile)]
 mod aicore;
 
+/// Advertise a pairing payload over BLE (phone only).
+#[tauri::command]
+async fn ble_advertise(app: tauri::AppHandle, payload: String) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let device = aetherion_device::get(&app)?;
+        return device.advertise(&payload);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, payload);
+        Err("BLE advertising is only available on Android".into())
+    }
+}
+
+#[tauri::command]
+async fn ble_stop(app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let device = aetherion_device::get(&app)?;
+        return device.advertise_stop();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("BLE advertising is only available on Android".into())
+    }
+}
+
+/// Scan for BLE pairing payloads (desktop only).
+#[tauri::command]
+async fn ble_scan() -> aetherion_device::ScanResult {
+    #[cfg(not(target_os = "android"))]
+    {
+        return aetherion_device::scan(std::time::Duration::from_secs(6)).await;
+    }
+    #[cfg(target_os = "android")]
+    {
+        aetherion_device::ScanResult {
+            devices: vec![],
+            error: Some("BLE scanning runs on the desktop; the phone advertises.".into()),
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Diagnostic: scan for a phone that is advertising, print what was read,
+    // and exit. Run it from inside the bundle so Bluetooth permission applies:
+    //   Aetherion.app/Contents/MacOS/aetherion-app --ble-scan
+    #[cfg(not(target_os = "android"))]
+    if std::env::args().any(|arg| arg == "--ble-scan") {
+        let result = tauri::async_runtime::block_on(aetherion_device::scan(
+            std::time::Duration::from_secs(6),
+        ));
+        match serde_json::to_string_pretty(&result) {
+            Ok(text) => println!("{text}"),
+            Err(e) => eprintln!("could not serialize scan result: {e}"),
+        }
+        return;
+    }
+
     #[allow(unused_mut)]
-    let mut builder = tauri::Builder::default().plugin(aetherion_device::init());
+    let mut builder = tauri::Builder::default()
+        .plugin(aetherion_device::init())
+        .invoke_handler(tauri::generate_handler![ble_advertise, ble_stop, ble_scan]);
 
     #[cfg(mobile)]
     {

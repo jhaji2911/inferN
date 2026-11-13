@@ -41,6 +41,24 @@ advertiser holds the key it claims before any pairing.
 4. The shared key is expanded (HKDF-SHA256) into a per-direction pairwise key,
    stored only on the two devices.
 
+### Discovering the code without typing it
+
+The code is carried out-of-band, so nobody types six digits:
+
+- **Phones advertise** a connectable BLE GATT service while a pairing window is
+  open. Its characteristics hold a JSON payload: `{v, node_id, name, addrs, code}`.
+  The payload is split into 20-byte chunks (`a1e00100`, `a1e00101`, …) because a
+  single ATT read at the default MTU returns only 20 bytes.
+- **Desktops scan** with `btleplug`, reassemble the chunks, and start the same
+  SPAKE2 flow with the code they read. The code never appears in the UI or the
+  logs of the scanning device.
+- Pairing still needs an IP path to the phone. When the access point isolates
+  clients, forward the node over USB:
+  `adb forward tcp:7788 tcp:7777`; the console then tries `127.0.0.1:7788` as a
+  fallback address.
+- macOS needs `NSBluetoothAlwaysUsageDescription`, which ships in the `.app`
+  bundle, so the desktop must run from `Aetherion.app`, not the raw binary.
+
 ## Sealed transport
 
 Requests are `Op` values (`ping`, `capabilities`, `generate`). The sender seals
