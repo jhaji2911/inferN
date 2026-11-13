@@ -299,7 +299,10 @@ impl Node {
             let _ = tokio::task::spawn_blocking(move || n.refresh_local()).await;
         }
 
-        let app = peer_router().merge(control_router::<Arc<Node>>()).with_state(node.clone());
+        let app = peer_router()
+            .merge(control_router::<Arc<Node>>())
+            .layer(tower_http::cors::CorsLayer::permissive())
+            .with_state(node.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });

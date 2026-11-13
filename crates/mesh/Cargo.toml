@@ -12,6 +12,7 @@ ed25519-dalek.workspace = true
 hex.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 axum = "0.7"
+tower-http = { version = "0.5", features = ["cors"] }
 ureq = { version = "2", default-features = false, features = ["json"] }
 mdns-sd = "0.21"
 if-addrs = "0.15"

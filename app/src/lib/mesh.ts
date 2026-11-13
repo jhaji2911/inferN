@@ -111,8 +111,15 @@ export interface InferFailure {
 const BASE =
   (import.meta.env?.VITE_CELL_URL as string | undefined) ?? "http://localhost:8080";
 
+/** The phone hosts its own mesh node; the desktop's cell nests mesh control. */
+export const IS_ANDROID =
+  typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+const MESH_BASE = IS_ANDROID ? "http://127.0.0.1:7777" : BASE;
+const MESH_PREFIX = IS_ANDROID ? "" : "/mesh";
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}/mesh${path}`, {
+  const res = await fetch(`${MESH_BASE}${MESH_PREFIX}${path}`, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
