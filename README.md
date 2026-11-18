@@ -1,4 +1,6 @@
-# Aetherion — Local Intelligence Cell
+# inferN — Local Intelligence Cell
+
+> **inferN** is the product name; *Aetherion* is the codename still used by the crates, the bundle id and the mesh protocol.
 
 > A privacy-preserving edge–cloud system for coordinated, domain-specific intelligence across handhelds, sensors, drones, and other capable endpoints. Aetherion combines a trusted local intelligence cell with shared inference across a private mesh of nearby compute nodes.
 
@@ -302,7 +304,7 @@ The proof is implemented as a Rust workspace:
 | `crates/demo` | Replays an anomaly through the loop and prints the audit trail |
 
 ```bash
-cargo test --workspace   # 8 tests: signing, tamper rejection, policy gate, safe degradation
+cargo test --workspace   # 84 tests: signing, policy gate, mesh pairing and sync, workflows, watches, confidence
 cargo run -p aetherion-demo
 ```
 
@@ -310,9 +312,9 @@ The deterministic stub stands in for a real local model so the pipeline is testa
 
 ### Desktop/mobile console
 
-`app/` is one React + TypeScript interface wrapped by Tauri 2 for desktop and Android. Both clients share the same controls: live mesh status, BLE or code pairing, streaming inference with a live route trace, and a source library that replicates between paired devices.
+`app/` is one React + TypeScript interface wrapped by Tauri 2 for desktop and Android. Both clients share the same features, laid out for the device: the desktop is a control room (wide grids, devices beside their controls), the phone shows less at once (lists that open into detail, a full-screen camera, a five-slot tab bar with Flows and Overview under More). Features: live mesh status, BLE or code pairing, streaming answers with a live route trace and a confidence score, a source library that replicates between paired devices, workflows, and watches. Short synthesised sounds mark connections, model switches, the server switch and alarms (Overview → Sounds).
 
-Run everything from the desktop app: the **Server** switch in the header starts the cell (port 8080), its mesh node (port 7777, mDNS) and, if Ollama is installed but not running, Ollama, all inside the app. Switching off, or quitting the app, stops all of them, including only an Ollama the app started itself. The same sheet has "Start when Aetherion opens", the data folder (default `~/Library/Application Support/com.eentropy.aetherion/cell`) and the port. The Apple Vision OCR helper is built into the app bundle. Nothing is downloaded.
+Run everything from the desktop app: the **Server** switch in the header (inferN's desktop app) starts the cell (port 8080), its mesh node (port 7777, mDNS) and, if Ollama is installed but not running, Ollama, all inside the app. Switching off, or quitting the app, stops all of them, including only an Ollama the app started itself. The same sheet has "Start when inferN opens", the data folder (default `~/Library/Application Support/com.eentropy.aetherion/cell`) and the port. The Apple Vision OCR helper is built into the app bundle. Nothing is downloaded.
 
 For a terminal or headless setup, the script does the same:
 
@@ -320,7 +322,7 @@ For a terminal or headless setup, the script does the same:
 ./scripts/start-desktop.sh
 ```
 
-It builds what is missing (or use `--no-build`), starts Ollama if installed (or `--no-ollama`), ensures the model exists (`--model qwen3:4b-instruct` by default, `--no-pull` to skip downloads), starts the cell, and opens `Aetherion.app`. It also detects the OpenCode CLI and any paired phone; the cell advertises all available providers. `scripts/start-desktop.sh --help` lists the options.
+It builds what is missing (or use `--no-build`), starts Ollama if installed (or `--no-ollama`), ensures the model exists (`--model qwen3:4b-instruct` by default, `--no-pull` to skip downloads), starts the cell, and opens `inferN.app`. It also detects the OpenCode CLI and any paired phone; the cell advertises all available providers. `scripts/start-desktop.sh --help` lists the options.
 
 Answers are direct by default. The default model is `qwen3:4b-instruct`; plain `qwen3:4b` is a thinking-only build that ignores `think: false`, so avoid it for interactive use. Requests carry `reasoning: false` unless the Ask screen's "Reasoning" switch is on. The cell also supports a streaming endpoint:
 
@@ -350,6 +352,12 @@ curl -s -X POST http://127.0.0.1:8080/mesh/workflows/cold-chain-triage/run \
   -H 'Content-Type: application/json' \
   -d '{"inputs":{"zone":"Cold room 2","product":"dairy","temp_c":6.5,"minutes_above_limit":35}}'
 ```
+
+Every answer carries a **confidence** score: how well the best source matches the question, how much of the answer is actually found in the sources, and how many documents agree. It measures grounding, not truth. Citations that name no real source are removed.
+
+**Watches** keep an eye on something, such as a fridge display seen through a phone camera, or values a sensor posts to `/mesh/watches/:id/reading`, and call a person only when it matters. Each reading climbs a ladder and stops at the first level that is sure: the display is read on the device; rules check limits, trends and unreadable frames (normal readings stop here, at no cost); the small model on the device judges; a stronger device runs the matching workflow against the procedures; and an alert with sound and haptics reaches every paired device until someone taps "I'm on it". Every device sees every watch, labelled with the device watching it. Details in `MESH.md`.
+
+With no router at all, a phone can start an **offline hotspot** (Devices → Start offline hotspot); a Mac reads its name and password over Bluetooth and joins with one tap. Mesh traffic over it stays sealed with the pairing keys.
 
 The Devices screen is a radar: tap a nearby device, it shows a code on its own screen, type the code and the two share models and the library. Phones can also be found over Bluetooth with no typing.
 

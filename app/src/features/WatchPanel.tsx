@@ -3,8 +3,9 @@ import { Badge, Button, Card, Input, Stack, Text, Title } from "../design/compon
 import { Icon } from "../design/icons";
 import { Sheet } from "../design/Sheet";
 import { haptic } from "../lib/haptics";
+import type { PeerView } from "../lib/mesh";
 import { useMesh, useTick } from "../lib/useMesh";
-import { watches, type Assessment, type LadderStep, type Watch, type WatchStatus, type WatchView } from "../lib/watches";
+import { watches, type Assessment, type LadderStep, type Watch, type WatchStatus, type WatchSummary, type WatchView } from "../lib/watches";
 import { ServerOffline } from "./ServerControl";
 
 const STATUS: Record<WatchStatus, { label: string; tone: "success" | "warning" | "error" | "neutral" }> = {
@@ -22,40 +23,57 @@ const LEVELS = [
   { level: 4, name: "People", what: "Alert every paired device" },
 ];
 
+/** Phone-shaped screens get a list and a full-screen camera; wide ones a grid. */
+function useNarrow(): boolean {
+  const query = "(max-width: 720px)";
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setNarrow(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
 function outcomeTone(outcome: string): string {
-  if (["ok"].includes(outcome)) return "var(--success)";
+  if (outcome === "ok") return "var(--success)";
   if (["flag", "watch", "unreadable"].includes(outcome)) return "var(--warning)";
   if (["alert", "breach", "failed"].includes(outcome)) return "var(--error)";
   return "var(--fg-faint)";
 }
 
-function ago(ts: number, now: number): string {
+function ago(ts: number | null | undefined, now: number): string {
+  if (!ts) return "no readings yet";
   const s = Math.max(0, Math.round((now - ts) / 1000));
   if (s < 60) return `${s} s ago`;
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   return `${Math.round(s / 3600)} h ago`;
 }
 
+function limits(w: { min: number | null; max: number | null }): string {
+  return `${w.min ?? "–"} to ${w.max ?? "–"} °C`;
+}
+
 /** Recent values with the safe band shaded. */
-function Sparkline({ watch }: { watch: WatchView }) {
-  const points = watch.series;
-  if (points.length < 2) return <div className="spark-empty t-small t-faint">The chart fills in as readings arrive.</div>;
-  const values = points.map(([, v]) => v);
-  const lo = Math.min(...values, watch.min ?? Infinity) - 1;
-  const hi = Math.max(...values, watch.max ?? -Infinity) + 1;
-  const [t0, t1] = [points[0][0], points[points.length - 1][0]];
+function Sparkline({ series, min, max, small = false }: { series: [number, number][]; min: number | null; max: number | null; small?: boolean }) {
+  if (series.length < 2) return small ? null : <div className="spark-empty t-small t-faint">The chart fills in as readings arrive.</div>;
+  const values = series.map(([, v]) => v);
+  const lo = Math.min(...values, min ?? Infinity) - 1;
+  const hi = Math.max(...values, max ?? -Infinity) + 1;
+  const [t0, t1] = [series[0][0], series[series.length - 1][0]];
   const W = 600, H = 120;
   const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * W;
   const y = (v: number) => H - ((v - lo) / Math.max(0.01, hi - lo)) * H;
-  const path = points.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  const bandTop = y(watch.max ?? hi);
-  const bandBottom = y(watch.min ?? lo);
+  const path = series.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const bandTop = y(max ?? hi);
+  const bandBottom = y(min ?? lo);
   return (
-    <svg className="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
-      aria-label={`Last ${points.length} readings, from ${values[0]} to ${values[values.length - 1]} °C`}>
+    <svg className={small ? "spark spark-small" : "spark"} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
+      aria-label={`Last ${series.length} readings, from ${values[0]} to ${values[values.length - 1]} °C`}>
       <rect x="0" y={bandTop} width={W} height={Math.max(0, bandBottom - bandTop)} className="spark-band" />
       <path d={path} className="spark-line" vectorEffect="non-scaling-stroke" />
-      <circle cx={x(t1)} cy={y(values[values.length - 1])} r="4" className="spark-dot" />
+      {!small && <circle cx={x(t1)} cy={y(values[values.length - 1])} r="4" className="spark-dot" />}
     </svg>
   );
 }
@@ -85,13 +103,24 @@ function Ladder({ assessment }: { assessment: Assessment | null }) {
   );
 }
 
-function WatchCard({ watch, onCamera, onEdit, onChanged }: { watch: WatchView; onCamera: () => void; onEdit: () => void; onChanged: () => void }) {
+function statusOf(watch: WatchView): WatchStatus {
+  return watch.latest ? watch.assessment?.status ?? "unknown" : "unknown";
+}
+
+function StatusBadges({ status, paused }: { status: WatchStatus; paused: boolean }) {
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      {paused ? <Badge tone="neutral">Paused</Badge> : <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>}
+    </span>
+  );
+}
+
+/** Value, chart, ladder and actions for one of this device's watches. */
+function WatchBody({ watch, onCamera, onEdit, onChanged }: { watch: WatchView; onCamera: () => void; onEdit: () => void; onChanged: () => void }) {
   const now = useTick(true, 5000);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const status = watch.latest ? watch.assessment?.status ?? "unknown" : "unknown";
-  const paused = !watch.enabled;
 
   async function addReading() {
     const number = Number(value.replace(",", "."));
@@ -110,52 +139,96 @@ function WatchCard({ watch, onCamera, onEdit, onChanged }: { watch: WatchView; o
   }
 
   return (
+    <Stack gap="var(--space-3)">
+      <div className="watch-now">
+        <span className="watch-value">{watch.latest?.value != null ? `${watch.latest.value}` : "–"}<small> °C</small></span>
+        <span className="t-small t-muted">
+          {ago(watch.latest?.ts, now)}{watch.latest ? ` · ${watch.latest.source}${watch.latest.value == null ? " · unreadable" : ""}` : ""}
+        </span>
+      </div>
+      <Sparkline series={watch.series} min={watch.min} max={watch.max} />
+      <Ladder assessment={watch.assessment} />
+      {error && <div className="callout callout-error" role="alert">{error}</div>}
+      <div className="row wrap" style={{ gap: "var(--space-2)" }}>
+        <Button variant="primary" onClick={onCamera}><Icon name="eye" small /> Watch with camera</Button>
+        <div className="row" style={{ gap: 6 }}>
+          <div style={{ width: 96 }}>
+            <Input inputMode="decimal" placeholder="°C" value={value} aria-label={`Add a reading for ${watch.name}`}
+              onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => event.key === "Enter" && void addReading()} />
+          </div>
+          <Button variant="secondary" disabled={busy || !value.trim()} onClick={() => void addReading()}>Add reading</Button>
+        </div>
+        <span className="grow" />
+        <button className="icon-btn" onClick={onEdit} aria-label={`Edit ${watch.name}`}><Icon name="sliders" small /></button>
+      </div>
+    </Stack>
+  );
+}
+
+/** A row in the phone layout; tapping it opens the detail. */
+function WatchRow({ name, zone, device, value, status, paused, series, min, max, ts, onOpen, remoteOffline }: {
+  name: string; zone: string; device: string; value: number | null | undefined; status: WatchStatus; paused: boolean;
+  series: [number, number][]; min: number | null; max: number | null; ts: number | null | undefined; onOpen?: () => void; remoteOffline?: boolean;
+}) {
+  const now = useTick(true, 5000);
+  const content = (
+    <>
+      <span className={`watch-dot dot-${paused ? "paused" : status}`} aria-hidden="true" />
+      <span className="grow" style={{ minWidth: 0 }}>
+        <span className="watch-row-name">{name}</span>
+        <span className="t-small t-muted watch-row-sub">{zone ? `${zone} · ` : ""}{device}{paused ? " · paused" : ""}{remoteOffline ? " · offline" : ""} · {ago(ts, now)}</span>
+      </span>
+      <Sparkline series={series} min={min} max={max} small />
+      <span className="watch-row-value">{value != null ? value : "–"}<small>°C</small></span>
+    </>
+  );
+  return onOpen
+    ? <button className="watch-row" onClick={onOpen} aria-label={`${name}, ${STATUS[status].label}${value != null ? `, ${value} °C` : ""}`}>{content}</button>
+    : <div className="watch-row">{content}</div>;
+}
+
+/** A watch on a paired device: what it shares, view only. */
+function RemoteCard({ watch, peer }: { watch: WatchSummary; peer: PeerView }) {
+  const now = useTick(true, 5000);
+  const status = watch.status ?? "unknown";
+  return (
     <Card>
       <Stack gap="var(--space-3)">
         <div className="row wrap" style={{ justifyContent: "space-between", gap: "var(--space-2)" }}>
           <div>
             <Title>{watch.name}</Title>
-            <Text size="small" muted>{watch.zone || "No zone"} · safe {watch.min ?? "–"} to {watch.max ?? "–"} °C · breach after {watch.sustain_minutes} min</Text>
+            <Text size="small" muted>{watch.zone || "No zone"} · safe {limits(watch)}</Text>
           </div>
-          <div className="row" style={{ gap: 6 }}>
-            {paused && <Badge tone="neutral">Paused</Badge>}
-            <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>
-          </div>
+          <StatusBadges status={status} paused={!watch.enabled} />
         </div>
         <div className="watch-now">
-          <span className="watch-value">{watch.latest?.value != null ? `${watch.latest.value}` : "–"}<small> °C</small></span>
-          <span className="t-small t-muted">
-            {watch.latest ? `${ago(watch.latest.ts, now)} · ${watch.latest.source}${watch.latest.value == null ? " · unreadable" : ""}` : "No readings yet"}
-          </span>
+          <span className="watch-value">{watch.value != null ? watch.value : "–"}<small> °C</small></span>
+          <span className="t-small t-muted">{ago(watch.ts, now)}{watch.source ? ` · ${watch.source}` : ""}</span>
         </div>
-        <Sparkline watch={watch} />
-        <Ladder assessment={watch.assessment} />
-        {error && <div className="callout callout-error" role="alert">{error}</div>}
-        <div className="row wrap" style={{ gap: "var(--space-2)" }}>
-          <Button variant="primary" onClick={onCamera}><Icon name="eye" small /> Watch with camera</Button>
-          <div className="row" style={{ gap: 6 }}>
-            <div style={{ width: 96 }}>
-              <Input inputMode="decimal" placeholder="°C" value={value} aria-label={`Add a reading for ${watch.name}`}
-                onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => event.key === "Enter" && void addReading()} />
-            </div>
-            <Button variant="secondary" disabled={busy || !value.trim()} onClick={() => void addReading()}>Add reading</Button>
-          </div>
-          <span className="grow" />
-          <button className="icon-btn" onClick={onEdit} aria-label={`Edit ${watch.name}`}><Icon name="sliders" small /></button>
-        </div>
+        <Sparkline series={watch.series} min={watch.min} max={watch.max} />
+        <Text size="small" muted>
+          Watched by {peer.name}{peer.online ? "" : " (offline, last known)"}. Its alerts reach this device, and you can acknowledge them here.
+        </Text>
       </Stack>
     </Card>
   );
 }
 
-/** Points this device's camera at the display and sends a frame on the watch's schedule. */
-function CameraSheet({ watch, onClose, onChanged }: { watch: WatchView; onClose: () => void; onChanged: () => void }) {
+/**
+ * The camera, full screen, for propping a device in front of a display. The
+ * stream starts once per watch: a refresh of the list must not restart it.
+ */
+function CameraView({ watch, onClose, onChanged }: { watch: WatchView; onClose: () => void; onChanged: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [last, setLast] = useState<Assessment | null>(null);
+  const [lastAt, setLastAt] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
-  const [count, setCount] = useState(0);
   const sendingRef = useRef(false);
+  const now = useTick(true, 1000);
+  // Latest props in a ref, so the stream's effect depends on nothing that changes per render.
+  const latest = useRef({ watch, onChanged, onClose });
+  latest.current = { watch, onChanged, onClose };
 
   const capture = useCallback(async () => {
     const element = video.current;
@@ -170,27 +243,41 @@ function CameraSheet({ watch, onClose, onChanged }: { watch: WatchView; onClose:
       canvas.getContext("2d")?.drawImage(element, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
       if (!blob) return;
-      const { assessment } = await watches.frame(watch.id, blob);
+      const { assessment } = await watches.frame(latest.current.watch.id, blob);
       setLast(assessment);
-      setCount((n) => n + 1);
+      setLastAt(Date.now());
       setProblem(null);
       if (assessment.status === "alert") haptic("error");
-      onChanged();
+      latest.current.onChanged();
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
     } finally {
       sendingRef.current = false;
       setSending(false);
     }
-  }, [watch.id, onChanged]);
+  }, []);
 
+  const stop = useCallback(() => {
+    void watches.save({ ...latest.current.watch, enabled: false }).catch(() => {}).finally(() => {
+      latest.current.onChanged();
+      latest.current.onClose();
+    });
+  }, []);
+
+  const watchId = watch.id;
+  const interval = watch.interval_s;
   useEffect(() => {
     let stream: MediaStream | null = null;
     let lock: { release: () => Promise<void> } | null = null;
     let timer: number | undefined;
+    let cancelled = false;
     (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         if (video.current) {
           video.current.srcObject = stream;
           await video.current.play().catch(() => {});
@@ -198,48 +285,69 @@ function CameraSheet({ watch, onClose, onChanged }: { watch: WatchView; onClose:
         // Keep the screen on while it watches.
         lock = await (navigator as unknown as { wakeLock?: { request: (type: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request("screen").catch(() => null) ?? null;
         // Watching again: a feed that then stops is worth an alert.
-        if (!watch.enabled) void watches.save({ ...watch, enabled: true }).catch(() => {});
+        const current = latest.current.watch;
+        if (!current.enabled) void watches.save({ ...current, enabled: true }).catch(() => {});
         window.setTimeout(() => void capture(), 1500);
-        timer = window.setInterval(() => void capture(), Math.max(5, watch.interval_s) * 1000);
+        timer = window.setInterval(() => void capture(), Math.max(5, interval) * 1000);
       } catch (cause) {
         const name = cause instanceof Error ? cause.name : "";
         setProblem(name === "NotAllowedError" ? "Camera access was refused. Allow the camera for inferN in the system settings." : `No camera available: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     })();
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       stream?.getTracks().forEach((track) => track.stop());
       void lock?.release().catch(() => {});
     };
-  }, [capture, watch.interval_s]);
+  }, [watchId, interval, capture]);
 
+  // Escape stops watching on a desktop.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") stop(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stop]);
+
+  const status = last?.status ?? statusOf(watch);
+  const shown = last?.value ?? watch.latest?.value ?? null;
   const sense = last?.steps.find((step) => step.level === 0);
+  const top = last ? Math.max(...last.steps.map((s) => s.level)) : null;
   return (
-    <Sheet title={`Watching ${watch.name}`} onClose={onClose}>
-      <video ref={video} className="watch-video" playsInline muted autoPlay aria-label="Camera view of the display" />
-      <Text size="small" muted>
-        Point the camera at the display and leave this screen open. A frame is read on this device every {watch.interval_s} s; nothing is uploaded anywhere else.
-      </Text>
-      {problem && <div className="callout callout-error" role="alert">{problem}</div>}
-      {sense && (
-        <div className="kv">
-          <span>Last read</span><span>{sense.detail}</span>
-          <span>Decision</span><span>{STATUS[last!.status].label}{last!.steps.length > 2 ? ` (reached level ${Math.max(...last!.steps.map((s) => s.level))})` : ""}</span>
-          <span>Frames</span><span>{count}</span>
+    <div className={`kiosk kiosk-${status}`} role="dialog" aria-modal="true" aria-label={`Watching ${watch.name}`}>
+      <video ref={video} className="kiosk-video" playsInline muted autoPlay aria-label="Camera view of the display" />
+      <div className="kiosk-top">
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="kiosk-title">{watch.name}</div>
+          <div className="kiosk-sub">{watch.zone ? `${watch.zone} · ` : ""}safe {limits(watch)} · every {watch.interval_s} s</div>
         </div>
-      )}
-      <div className="row" style={{ gap: "var(--space-2)" }}>
-        <Button variant="secondary" disabled={sending} onClick={() => void capture()}>{sending ? "Reading…" : "Read now"}</Button>
-        <Button variant="ghost" onClick={() => void watches.save({ ...watch, enabled: false }).catch(() => {}).finally(() => { onChanged(); onClose(); })}>Stop watching</Button>
+        <button className="kiosk-close" onClick={stop} aria-label="Stop watching"><Icon name="x" /></button>
       </div>
-    </Sheet>
+      <div className="kiosk-panel">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+          <div>
+            <div className="kiosk-value">{shown != null ? shown : "–"}<small>°C</small></div>
+            <div className="kiosk-sub">{lastAt ? `read ${ago(lastAt, now)}` : sending ? "reading…" : "waiting for the first frame"}{top != null ? ` · decided at level ${top}` : ""}</div>
+          </div>
+          <span className={`kiosk-status kiosk-status-${status}`}>{STATUS[status].label}</span>
+        </div>
+        {sense && <div className="kiosk-detail">{sense.detail}</div>}
+        {problem && <div className="kiosk-problem" role="alert">{problem}</div>}
+        <div className="row" style={{ gap: 8 }}>
+          <Button variant="secondary" disabled={sending} onClick={() => void capture()}>{sending ? "Reading…" : "Read now"}</Button>
+          <span className="grow" />
+          <Button variant="ghost" onClick={stop}>Stop watching</Button>
+        </div>
+        <div className="kiosk-note">Frames are read on this device and never uploaded. Keep inferN open.</div>
+      </div>
+    </div>
   );
 }
 
 const PRODUCTS = ["pharma", "dairy", "meat", "produce", "frozen", "other"];
 
 function EditSheet({ watch, onClose, onSaved }: { watch: Partial<Watch> | null; onClose: () => void; onSaved: () => void }) {
-  const [draft, setDraft] = useState<Partial<Watch>>(watch ?? { name: "Vaccine fridge", zone: "Store room", product: "pharma", min: 2, max: 8, sustain_minutes: 10, interval_s: 30, workflow: "cold-chain-triage" });
+  const [draft, setDraft] = useState<Partial<Watch>>(watch ?? { name: "Vaccine fridge", zone: "Store room", product: "pharma", min: 2, max: 8, sustain_minutes: 10, interval_s: 30, workflow: "cold-chain-triage", enabled: true });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const num = (text: string) => (text.trim() === "" ? null : Number(text.replace(",", ".")));
@@ -295,10 +403,12 @@ function EditSheet({ watch, onClose, onSaved }: { watch: Partial<Watch> | null; 
 
 export function WatchPanel() {
   const { snapshot } = useMesh();
+  const narrow = useNarrow();
   const [list, setList] = useState<WatchView[] | null>(null);
   const [offline, setOffline] = useState(false);
   const [editing, setEditing] = useState<Partial<Watch> | null | "new">(null);
   const [camera, setCamera] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -320,19 +430,29 @@ export function WatchPanel() {
   if (offline && !list) {
     return <Stack gap="var(--space-4)"><div className="page-head"><h1>Watch</h1></div><ServerOffline /></Stack>;
   }
+  const me = snapshot?.me.name ?? "this device";
+  const remote = (snapshot?.peers ?? []).filter((peer) => (peer.watches ?? []).length > 0);
   const watching = list?.find((w) => w.id === camera) ?? null;
+  const detail = list?.find((w) => w.id === opened) ?? null;
+  const total = (list?.length ?? 0) + remote.reduce((sum, peer) => sum + (peer.watches?.length ?? 0), 0);
+  // Paused watches are not alerting, whatever their last reading said.
+  const alerting = (list ?? []).filter((w) => w.enabled && statusOf(w) === "alert").length + remote.reduce((sum, peer) => sum + (peer.watches ?? []).filter((w) => w.enabled && w.status === "alert").length, 0);
 
   return (
     <Stack gap="var(--space-5)">
       <div className="page-head">
         <Stack gap="var(--space-1)">
           <h1>Watch</h1>
-          <Text muted>A device keeps an eye on something and calls a person only when it matters. Cheap checks first; a model only when the rules are unsure.</Text>
+          <span className="t-body t-muted keep">
+            {total > 0
+              ? `${total} watch${total === 1 ? "" : "es"} across ${1 + remote.length} device${remote.length ? "s" : ""}${alerting ? `, ${alerting} alerting` : ", all quiet"}.`
+              : "A device keeps an eye on something and calls a person only when it matters."}
+          </span>
         </Stack>
         <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" small /> New watch</Button>
       </div>
 
-      {list && list.length === 0 && (
+      {list && total === 0 && (
         <Card>
           <Stack gap="var(--space-3)">
             <Title>How a watch decides</Title>
@@ -343,14 +463,66 @@ export function WatchPanel() {
         </Card>
       )}
 
-      <div className="watch-grid">
-        {list?.map((watch) => (
-          <WatchCard key={watch.id} watch={watch} onCamera={() => setCamera(watch.id)} onEdit={() => setEditing(watch)} onChanged={() => void load()} />
-        ))}
-      </div>
+      {list && list.length > 0 && (
+        <section className="stack" style={{ gap: "var(--space-3)" }} aria-label={`Watched by ${me}`}>
+          <span className="section-label">On this device · {me}</span>
+          {narrow ? (
+            <div className="watch-list">
+              {list.map((w) => (
+                <WatchRow key={w.id} name={w.name} zone={w.zone} device="this device" value={w.latest?.value} status={statusOf(w)} paused={!w.enabled}
+                  series={w.series} min={w.min} max={w.max} ts={w.latest?.ts} onOpen={() => setOpened(w.id)} />
+              ))}
+            </div>
+          ) : (
+            <div className="watch-grid">
+              {list.map((w) => (
+                <Card key={w.id}>
+                  <Stack gap="var(--space-3)">
+                    <div className="row wrap" style={{ justifyContent: "space-between", gap: "var(--space-2)" }}>
+                      <div>
+                        <Title>{w.name}</Title>
+                        <Text size="small" muted>{w.zone || "No zone"} · safe {limits(w)} · breach after {w.sustain_minutes} min</Text>
+                      </div>
+                      <StatusBadges status={statusOf(w)} paused={!w.enabled} />
+                    </div>
+                    <WatchBody watch={w} onCamera={() => setCamera(w.id)} onEdit={() => setEditing(w)} onChanged={() => void load()} />
+                  </Stack>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
+      {remote.map((peer) => (
+        <section key={peer.node_id} className="stack" style={{ gap: "var(--space-3)" }} aria-label={`Watched by ${peer.name}`}>
+          <span className="section-label">On {peer.name}{peer.online ? "" : " · offline"}</span>
+          {narrow ? (
+            <div className="watch-list">
+              {(peer.watches ?? []).map((w) => (
+                <WatchRow key={w.id} name={w.name} zone={w.zone} device={peer.name} value={w.value} status={w.status ?? "unknown"} paused={!w.enabled}
+                  series={w.series} min={w.min} max={w.max} ts={w.ts} remoteOffline={!peer.online} />
+              ))}
+            </div>
+          ) : (
+            <div className="watch-grid">
+              {(peer.watches ?? []).map((w) => <RemoteCard key={w.id} watch={w} peer={peer} />)}
+            </div>
+          )}
+        </section>
+      ))}
+
+      {detail && !watching && (
+        <Sheet title={detail.name} onClose={() => setOpened(null)}>
+          <div className="row wrap" style={{ justifyContent: "space-between", gap: 8 }}>
+            <Text size="small" muted>{detail.zone || "No zone"} · safe {limits(detail)} · breach after {detail.sustain_minutes} min</Text>
+            <StatusBadges status={statusOf(detail)} paused={!detail.enabled} />
+          </div>
+          <WatchBody watch={detail} onCamera={() => setCamera(detail.id)} onEdit={() => { setOpened(null); setEditing(detail); }} onChanged={() => void load()} />
+        </Sheet>
+      )}
       {editing && <EditSheet watch={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => void load()} />}
-      {watching && <CameraSheet watch={watching} onClose={() => setCamera(null)} onChanged={() => void load()} />}
+      {watching && <CameraView watch={watching} onClose={() => setCamera(null)} onChanged={() => void load()} />}
     </Stack>
   );
 }

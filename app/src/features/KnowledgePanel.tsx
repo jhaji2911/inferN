@@ -132,6 +132,8 @@ export function KnowledgePanel() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // On a phone the topic list starts at two rows.
+  const [allTopics, setAllTopics] = useState(false);
   const [kind, setKind] = useState<KindFilter>("all");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ContextItem[] | null>(null);
@@ -345,7 +347,7 @@ export function KnowledgePanel() {
                 </button>
               </div>
             </div>
-            <div className="row wrap" style={{ gap: 6 }}>
+            <div className={`row wrap chips ${allTopics ? "" : "chips-collapsed"}`} style={{ gap: 6 }}>
               {domains.topics.slice(0, 40).map((entry) => (
                 <button key={entry.topic} className={`chip ${filter.toLowerCase() === entry.topic.toLowerCase() ? "active" : ""}`}
                   title={entry.sources.join(", ")} onClick={() => { setFilter(filter.toLowerCase() === entry.topic.toLowerCase() ? "" : entry.topic); setKind("all"); }}>
@@ -354,6 +356,11 @@ export function KnowledgePanel() {
                 </button>
               ))}
             </div>
+            {domains.topics.length > 8 && (
+              <button className="chip phone-only" style={{ alignSelf: "flex-start" }} onClick={() => setAllTopics((v) => !v)}>
+                {allTopics ? "Show fewer" : `Show all ${Math.min(40, domains.topics.length)} topics`}
+              </button>
+            )}
             {domains.glossary.length > 0 && (
               <div className="stack" style={{ gap: "var(--space-2)" }}>
                 <button className="chip" style={{ alignSelf: "flex-start" }} aria-expanded={showGlossary} onClick={() => setShowGlossary((open) => !open)}>
