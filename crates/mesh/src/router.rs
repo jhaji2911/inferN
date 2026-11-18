@@ -102,6 +102,9 @@ fn check_provider(
             return Err(format!("does not offer model {model}"));
         }
     }
+    if req.format.is_some() && !provider.features.iter().any(|f| f == "structured") {
+        return Err("cannot produce checked JSON, which this request needs".into());
+    }
     if let Some(limit) = provider.max_context_tokens {
         if tokens > limit {
             return Err(format!("prompt ~{tokens} tokens exceeds its {limit}-token context"));
@@ -210,6 +213,7 @@ mod tests {
             detail: if ready { "ok".into() } else { "down".into() },
             max_context_tokens: None,
             constraints: vec![],
+            features: vec![],
         }
     }
 
@@ -220,8 +224,9 @@ mod tests {
             context: vec![],
             model: None,
             max_output_tokens: None,
+            reasoning: false,
             privacy,
-            origin: String::new(),
+            ..Default::default()
         }
     }
 

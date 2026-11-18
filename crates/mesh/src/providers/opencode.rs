@@ -75,6 +75,7 @@ impl Provider for OpenCodeProvider {
             },
             max_context_tokens: None,
             constraints: vec!["data leaves this device".into()],
+            features: vec![],
         }
     }
 

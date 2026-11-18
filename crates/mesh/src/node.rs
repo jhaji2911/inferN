@@ -2,10 +2,15 @@
 //! privacy-gated inference routing. One `Node` runs identically on a Mac and
 //! inside the Android app.
 
+#[path = "node_watch.rs"]
+mod watching;
+
 use crate::{
     audit::{self, AuditLog},
     discovery::{self, Found},
     identity::Identity,
+    knowledge::{Abstraction, KnowledgeStore, LibraryStats, Term},
+    ocr, vision,
     pairing::{self, PairFinishReq, PairFinishResp, PairStartReq, PairStartResp},
     protocol::*,
     providers::{Provider, ProviderError},
@@ -13,17 +18,20 @@ use crate::{
     seal::{self, Envelope, ReplayGuard},
     trust::{TrustStore, TrustedPeer},
     util::{b64, clean_label, now_ms},
+    workflow::{self, Env, LlmCall, Run, WorkflowStore},
 };
 use axum::{
-    extract::{FromRef, State},
+    extract::{DefaultBodyLimit, FromRef, State},
     http::StatusCode,
+    response::sse::{Event as SseEvent, KeepAlive, Sse},
     routing::{get, post},
     Json, Router,
 };
+use futures_util::{stream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     net::IpAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -35,6 +43,11 @@ const MAX_PAIR_SESSIONS: usize = 8;
 const PAIR_SESSION_TTL: Duration = Duration::from_secs(30);
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(200);
 const FAILURE_MEMORY: Duration = Duration::from_secs(30);
+/// Text packed into one replication reply before the requester asks again.
+const SYNC_BATCH_BYTES: usize = 2 * 1024 * 1024;
+/// Sealed envelopes carry inference prompts with retrieved context.
+const MAX_SEALED_BYTES: usize = 8 * 1024 * 1024;
+const RETRIEVED_PASSAGES: usize = 4;
 
 #[derive(Clone)]
 pub struct NodeConfig {
@@ -97,6 +110,14 @@ pub struct PeerView {
     pub addrs: Vec<String>,
     pub providers: Vec<ProviderInfo>,
     pub paired_at: u64,
+    /// Text recognition engine this peer offers, if any.
+    pub ocr: Option<String>,
+    /// Vision model this peer can run on photos, if any.
+    pub vision: Option<String>,
+    /// What this peer is watching (as of its last capabilities).
+    pub watches: Vec<crate::watch::WatchSummary>,
+    /// Whether the peer's source library matches this node's. `None` until known.
+    pub knowledge_synced: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +137,45 @@ pub struct SelfView {
     pub providers: Vec<ProviderInfo>,
     pub pairing: Option<PairingView>,
     pub discovery: String,
+    /// Text recognition engine on this device, if any.
+    pub ocr: Option<String>,
+    /// Vision model on this device, if any.
+    pub vision: Option<String>,
+    /// What the capability probe found for each local model.
+    pub checks: Vec<ProviderCheck>,
+}
+
+/// The outcome of asking a model to do a small, checkable job: read a short
+/// report and answer in JSON that must match a schema.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderCheck {
+    pub provider_id: String,
+    pub model: String,
+    /// It produced valid, correct JSON.
+    pub structured: bool,
+    pub attempts: u32,
+    pub ms: u64,
+    pub detail: String,
+    pub at: u64,
+    /// False when the model could not be asked (busy, backgrounded), so it is retried.
+    pub definitive: bool,
+}
+
+/// A device that asked to connect and is waiting for the code on this screen.
+#[derive(Debug, Clone, Serialize)]
+pub struct PairRequestView {
+    pub node_id: String,
+    pub name: String,
+    pub ts: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AnalysisStatus {
+    pub running: bool,
+    pub done: usize,
+    pub total: usize,
+    pub failed: usize,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +184,22 @@ pub struct Snapshot {
     pub nearby: Vec<NearbyView>,
     pub peers: Vec<PeerView>,
     pub events: Vec<Event>,
+    pub knowledge: LibraryStats,
+    pub pair_requests: Vec<PairRequestView>,
+    /// Open alerts, and ones acknowledged in the last ten minutes.
+    pub alerts: Vec<crate::watch::Alert>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplicaView {
+    pub node_id: String,
+    pub name: String,
+    pub online: bool,
+    pub in_sync: Option<bool>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,10 +211,31 @@ pub struct InferRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub max_output_tokens: Option<u32>,
+    /// Hybrid-reasoning models think only when explicitly requested.
+    #[serde(default, alias = "think")]
+    pub reasoning: bool,
+    /// Replace the default assistant instructions.
+    #[serde(default)]
+    pub system: Option<String>,
+    /// A JSON Schema the answer must satisfy.
+    #[serde(default)]
+    pub format: Option<serde_json::Value>,
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    #[serde(default)]
+    pub seed: Option<i64>,
     #[serde(default)]
     pub privacy: Privacy,
     #[serde(default)]
     pub strategy: Strategy,
+    /// Ground the answer in this node's source library when the caller sent
+    /// no context of its own. On by default.
+    #[serde(default = "yes")]
+    pub retrieve: bool,
+    /// What to search the library for. Defaults to the prompt; a chat client
+    /// sends the latest question here and the whole conversation as the prompt.
+    #[serde(default)]
+    pub query: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,6 +262,10 @@ pub struct InferOutcome {
     pub served_by: ServedBy,
     pub latency_ms: u64,
     pub route: Vec<RouteStep>,
+    /// How well the answer is grounded in the sources it was given; absent
+    /// when the library was not used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<crate::confidence::Confidence>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,6 +274,36 @@ pub struct InferFailure {
     pub route: Vec<RouteStep>,
     pub rejected: Vec<Rejection>,
 }
+
+/// Updates sent while an inference is dispatched, in addition to its final
+/// outcome. Local Ollama can stream tokens; remote providers report attempts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InferUpdate {
+    Started { request_id: String },
+    /// Passages retrieved from the source library for this request.
+    Context { items: Vec<ContextItem> },
+    Candidates { count: usize },
+    Attempt { node_name: String, provider: String },
+    Token { delta: String },
+    Done { outcome: InferOutcome },
+    Failed { failure: InferFailure },
+}
+
+#[derive(Clone)]
+pub struct InferPublisher(std::sync::Arc<dyn Fn(InferUpdate) + Send + Sync>);
+
+impl InferPublisher {
+    pub fn new(callback: impl Fn(InferUpdate) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(callback))
+    }
+
+    fn send(&self, update: InferUpdate) {
+        (self.0)(update);
+    }
+}
+
+
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PairRequest {
@@ -223,6 +354,10 @@ struct PeerState {
     failure_at: Option<Instant>,
     last_error: Option<String>,
     providers: Vec<ProviderInfo>,
+    knowledge_digest: Option<String>,
+    ocr: Option<String>,
+    vision: Option<String>,
+    watches: Vec<crate::watch::WatchSummary>,
 }
 
 pub struct Node {
@@ -237,10 +372,23 @@ pub struct Node {
     discovered: Mutex<HashMap<String, Discovered>>,
     peers: Mutex<HashMap<String, PeerState>>,
     events: Mutex<VecDeque<Event>>,
+    live_events: tokio::sync::broadcast::Sender<Event>,
     audit: AuditLog,
+    knowledge: KnowledgeStore,
+    workflows: WorkflowStore,
+    watches: crate::watch::WatchStore,
+    checks: Mutex<HashMap<String, ProviderCheck>>,
+    verifying: Mutex<HashSet<String>>,
+    analysis: Mutex<AnalysisStatus>,
+    pair_requests: Mutex<Vec<PairRequestView>>,
+    last_pair_request: Mutex<Option<Instant>>,
+    syncing: Mutex<HashSet<String>>,
     port: u16,
     discovery_status: Mutex<String>,
     mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
+    /// The peer/control HTTP server; aborted on shutdown to free the port.
+    server_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 type ApiError = (StatusCode, String);
@@ -279,8 +427,18 @@ impl Node {
         };
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
+        let (live_events, _) = tokio::sync::broadcast::channel(64);
         let node = Arc::new(Node {
             audit: AuditLog::new(cfg.data_dir.join("mesh-audit.jsonl")),
+            knowledge: KnowledgeStore::open(cfg.data_dir.join("knowledge")),
+            workflows: WorkflowStore::open(cfg.data_dir.join("workflows")),
+            watches: crate::watch::WatchStore::open(cfg.data_dir.join("watches.json")),
+            checks: Mutex::new(HashMap::new()),
+            verifying: Mutex::new(HashSet::new()),
+            analysis: Mutex::new(AnalysisStatus::default()),
+            pair_requests: Mutex::new(Vec::new()),
+            last_pair_request: Mutex::new(None),
+            syncing: Mutex::new(HashSet::new()),
             cfg,
             identity,
             trust: Mutex::new(trust),
@@ -292,9 +450,12 @@ impl Node {
             discovered: Mutex::new(HashMap::new()),
             peers: Mutex::new(HashMap::new()),
             events: Mutex::new(VecDeque::new()),
+            live_events,
             port,
             discovery_status: Mutex::new("disabled".into()),
             mdns: Mutex::new(None),
+            server_task: Mutex::new(None),
+            stopped: std::sync::atomic::AtomicBool::new(false),
         });
 
         {
@@ -306,12 +467,18 @@ impl Node {
             .merge(control_router::<Arc<Node>>())
             .layer(tower_http::cors::CorsLayer::permissive())
             .with_state(node.clone());
-        tokio::spawn(async move {
+        let server = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
+        *node.server_task.lock().unwrap_or_else(|p| p.into_inner()) = Some(server);
 
         if node.cfg.discovery {
             node.start_discovery();
+        }
+
+        // Load local models now so the first question is not the slow one.
+        for provider in node.providers.iter().cloned() {
+            std::thread::spawn(move || provider.warm());
         }
 
         let weak = Arc::downgrade(&node);
@@ -320,10 +487,15 @@ impl Node {
             loop {
                 tokio::time::sleep(every).await;
                 let Some(n) = weak.upgrade() else { break };
+                if n.is_stopped() {
+                    break;
+                }
                 let _ = tokio::task::spawn_blocking(move || {
                     n.refresh_local();
                     n.refresh_peers();
                     n.prune_discovery();
+                    n.verify_pending();
+                    n.check_watches();
                 })
                 .await;
             }
@@ -331,6 +503,27 @@ impl Node {
 
         node.emit("started", format!("Node {} listening on port {}", &node.id()[..8], port));
         Ok(node)
+    }
+
+    /// Stop serving: close the peer port, withdraw from mDNS, end live event
+    /// streams and the refresh loop. The node cannot be restarted; start a new one.
+    pub fn shutdown(&self) {
+        if self.stopped.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if let Some(server) = self.server_task.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            server.abort();
+        }
+        if let Some(daemon) = self.mdns.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = daemon.shutdown();
+        }
+        self.close_pairing();
+        // Wakes every open event stream so it notices the node has stopped.
+        self.emit("stopped", "Node stopped".into());
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn id(&self) -> &str {
@@ -345,10 +538,17 @@ impl Node {
         &self.cfg.name
     }
 
-    fn emit(&self, kind: &str, message: String) {
+    pub fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<Event> {
+        self.live_events.subscribe()
+    }
+
+    pub(crate) fn emit(&self, kind: &str, message: String) {
+        let event = Event { ts: now_ms(), kind: kind.into(), message };
         let mut events = self.events.lock().unwrap_or_else(|p| p.into_inner());
-        events.push_front(Event { ts: now_ms(), kind: kind.into(), message });
+        events.push_front(event.clone());
         events.truncate(MAX_EVENTS);
+        drop(events);
+        let _ = self.live_events.send(event);
     }
 
     fn signed_descriptor(&self) -> SignedDescriptor {
@@ -388,8 +588,139 @@ impl Node {
         *self.local_infos.lock().unwrap_or_else(|p| p.into_inner()) = infos;
     }
 
+    /// Local providers as peers and the router see them: a model that passed
+    /// the JSON probe gains `structured`, one that failed it says so.
     pub fn local_infos(&self) -> Vec<ProviderInfo> {
-        self.local_infos.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        let checks = self.checks.lock().unwrap_or_else(|p| p.into_inner());
+        self.local_infos
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .map(|mut info| {
+                if let Some(check) = checks.get(&info.id) {
+                    if check.structured && !info.features.iter().any(|f| f == "structured") {
+                        info.features.push("structured".into());
+                    } else if !check.structured && check.definitive {
+                        info.constraints.push(format!("failed the JSON check: {}", check.detail));
+                    }
+                }
+                info
+            })
+            .collect()
+    }
+
+    pub fn checks(&self) -> Vec<ProviderCheck> {
+        let mut all: Vec<_> = self.checks.lock().unwrap_or_else(|p| p.into_inner()).values().cloned().collect();
+        all.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
+        all
+    }
+
+    /// Ask one local model to do the probe job. Blocking.
+    pub fn verify_provider(&self, id: &str) -> Result<ProviderCheck, String> {
+        use serde_json::Value;
+        let provider = self.provider(id).ok_or("There is no such model on this device.")?.clone();
+        let info = provider.info();
+        if !info.ready {
+            return Err(format!("{} is not ready: {}", info.label, info.detail));
+        }
+        let schema = json!({
+            "type": "object",
+            "required": ["category", "count", "summary"],
+            "additionalProperties": false,
+            "properties": {
+                "category": { "type": "string", "enum": ["electrical", "mechanical", "leak", "none"] },
+                "count": { "type": "integer", "minimum": 0, "maximum": 99 },
+                "summary": { "type": "string", "maxLength": 100 }
+            }
+        });
+        let report = "Report: The walk-in cooler compressor tripped twice this morning. Two door seals are torn, and a small oil leak was found under the condenser.";
+        let started = Instant::now();
+        let mut feedback = String::new();
+        let (mut passed, mut attempts, mut detail, mut definitive) = (false, 0, String::new(), true);
+        for attempt in 1..=3 {
+            attempts = attempt;
+            let request = GenerateRequest {
+                request_id: pairing::random_session(),
+                prompt: format!("{report}\n\nAnswer with JSON: category is the main fault category, count is the number of torn door seals, summary is one short sentence.\nSchema: {schema}{feedback}"),
+                system: Some("Reply with a single JSON object and nothing else.".into()),
+                format: Some(schema.clone()),
+                temperature: Some(0.0),
+                seed: Some(42),
+                max_output_tokens: Some(160),
+                privacy: Privacy::Device,
+                ..Default::default()
+            };
+            match provider.generate(&request) {
+                Ok(reply) => {
+                    let verdict = workflow::parse_json(&reply.text).and_then(|value: Value| {
+                        let problems = workflow::schema_errors(&schema, &value);
+                        if !problems.is_empty() {
+                            Err(problems.join("; "))
+                        } else if value["count"] != json!(2) {
+                            Err(format!("it read the report wrongly (counted {} torn door seals, not 2)", value["count"]))
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    match verdict {
+                        Ok(()) => {
+                            (passed, detail) = (true, if attempt == 1 { "valid JSON and a correct reading on the first try".into() } else { format!("valid after {attempt} tries") });
+                            break;
+                        }
+                        Err(problem) => {
+                            detail = problem.clone();
+                            feedback = format!("\nYour previous reply was rejected: {problem}. Reply again with valid JSON only.");
+                        }
+                    }
+                }
+                Err(e) => {
+                    // Busy, backgrounded or over quota: not an answer about ability.
+                    (detail, definitive) = (e.to_string(), false);
+                    break;
+                }
+            }
+        }
+        let check = ProviderCheck {
+            provider_id: id.to_string(),
+            model: info.models.first().cloned().unwrap_or_default(),
+            structured: passed,
+            attempts,
+            ms: started.elapsed().as_millis() as u64,
+            detail,
+            at: now_ms(),
+            definitive,
+        };
+        self.checks.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), check.clone());
+        if definitive {
+            self.emit(
+                "model",
+                format!("{} {}: {}", info.label, if passed { "passed the JSON check" } else { "failed the JSON check" }, check.detail),
+            );
+        }
+        Ok(check)
+    }
+
+    /// Check every ready model that has not proven it can produce checked JSON.
+    /// Models that could not be asked are retried after two minutes. Blocking.
+    pub fn verify_pending(&self) {
+        let due: Vec<String> = self
+            .local_infos()
+            .into_iter()
+            .filter(|info| info.ready && !info.features.iter().any(|f| f == "structured"))
+            .filter(|info| match self.checks.lock().unwrap_or_else(|p| p.into_inner()).get(&info.id) {
+                None => true,
+                Some(check) => !check.definitive && now_ms().saturating_sub(check.at) > 120_000,
+            })
+            .map(|info| info.id)
+            .collect();
+        for id in due {
+            if !self.verifying.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone()) {
+                continue;
+            }
+            let _ = self.verify_provider(&id);
+            self.verifying.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+        }
     }
 
     fn shared_providers(&self) -> Vec<ProviderInfo> {
@@ -536,6 +867,7 @@ impl Node {
     }
 
     pub fn close_pairing(&self) {
+        self.pair_requests.lock().unwrap_or_else(|p| p.into_inner()).clear();
         *self.pairing.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
@@ -603,6 +935,8 @@ impl Node {
             .insert(peer.clone())
             .map_err(|e| format!("could not save pairing: {e}"))?;
         self.emit("paired", format!("Paired with {}", peer.name));
+        // Show it as connected now instead of at the next periodic refresh.
+        self.refresh_peer(&peer);
         Ok(peer)
     }
 
@@ -697,11 +1031,42 @@ impl Node {
     }
 
     /// Refreshes liveness and capabilities of every paired peer. Blocking.
+    /// A paired device can now be reached at new addresses, such as its own
+    /// offline hotspot. The addresses are only hints: requests are sealed with
+    /// the pairing key and replies checked, so a wrong address just fails.
+    /// Returns whether the device answered there. Blocking.
+    pub fn add_peer_addrs(&self, node_id: &str, addrs: &[String]) -> Result<bool, String> {
+        let peer = {
+            let mut trust = self.trust.lock().unwrap_or_else(|p| p.into_inner());
+            let mut peer = trust.get(node_id).cloned().ok_or("not a paired device")?;
+            for addr in addrs.iter().rev() {
+                if addr.parse::<std::net::SocketAddr>().is_err() {
+                    return Err(format!("not an address: {addr}"));
+                }
+                peer.addrs.retain(|known| known != addr);
+                peer.addrs.insert(0, addr.clone());
+            }
+            peer.addrs.truncate(8);
+            trust.insert(peer.clone()).map_err(|e| e.to_string())?;
+            peer
+        };
+        self.refresh_peer(&peer);
+        Ok(self.peers.lock().unwrap_or_else(|p| p.into_inner()).get(node_id).map_or(false, |state| state.online))
+    }
+
     pub fn refresh_peers(&self) {
         let peers = self.trust.lock().unwrap_or_else(|p| p.into_inner()).list();
         for peer in peers {
+            self.refresh_peer(&peer);
+        }
+    }
+
+    /// Liveness and capabilities of one paired peer. Blocking.
+    fn refresh_peer(&self, peer: &TrustedPeer) {
+        {
             let result = self.rpc(&peer.node_id, &Op::Capabilities, Duration::from_millis(2500));
             let mut transition: Option<String> = None;
+            let mut remote_digest: Option<String> = None;
             {
                 let mut map = self.peers.lock().unwrap_or_else(|p| p.into_inner());
                 let state = map.entry(peer.node_id.clone()).or_default();
@@ -713,7 +1078,14 @@ impl Node {
                         state.online = true;
                         state.rtt_ms = Some(rtt);
                         state.last_error = None;
+                        state.ocr = capabilities.ocr;
+                        state.vision = capabilities.vision;
+                        state.watches = capabilities.watches;
                         state.providers = capabilities.providers;
+                        if !capabilities.knowledge_digest.is_empty() {
+                            state.knowledge_digest = Some(capabilities.knowledge_digest.clone());
+                            remote_digest = Some(capabilities.knowledge_digest);
+                        }
                         if state.failure_at.map(|t| t.elapsed() > FAILURE_MEMORY).unwrap_or(true) {
                             state.failures = 0;
                         }
@@ -734,7 +1106,97 @@ impl Node {
             if let Some(message) = transition {
                 self.emit("peer", message);
             }
+            if remote_digest.is_some_and(|digest| digest != self.knowledge.digest()) {
+                self.sync_from(&peer.node_id);
+            }
         }
+    }
+
+    // ---- source library ------------------------------------------------------
+
+    pub fn knowledge(&self) -> &KnowledgeStore {
+        &self.knowledge
+    }
+
+    /// Pull whatever a paired peer holds that is newer than this replica.
+    /// Blocking. Returns the number of sources that changed here.
+    pub fn sync_from(&self, peer_id: &str) -> usize {
+        if !self.syncing.lock().unwrap_or_else(|p| p.into_inner()).insert(peer_id.to_string()) {
+            return 0;
+        }
+        let applied = self.pull_from(peer_id);
+        self.syncing.lock().unwrap_or_else(|p| p.into_inner()).remove(peer_id);
+        applied
+    }
+
+    fn pull_from(&self, peer_id: &str) -> usize {
+        let Ok((Reply::KnowledgeManifest { entries }, _)) = self.rpc(peer_id, &Op::KnowledgeManifest, Duration::from_secs(8)) else {
+            return 0;
+        };
+        let mut wanted = self.knowledge.wanted(&entries);
+        let mut applied = 0;
+        while !wanted.is_empty() {
+            let ids: Vec<String> = wanted.iter().take(64).cloned().collect();
+            let Ok((Reply::KnowledgeSources { sources }, _)) = self.rpc(peer_id, &Op::KnowledgeFetch { ids }, Duration::from_secs(60)) else {
+                break;
+            };
+            if sources.is_empty() {
+                break;
+            }
+            let received: HashSet<String> = sources.iter().map(|s| s.id.clone()).collect();
+            applied += self.knowledge.merge(sources);
+            wanted.retain(|id| !received.contains(id));
+        }
+        // The peer now matches this replica for everything it sent.
+        if wanted.is_empty() {
+            let digest = entries_digest_hint(&self.knowledge, &entries);
+            if let Some(state) = self.peers.lock().unwrap_or_else(|p| p.into_inner()).get_mut(peer_id) {
+                state.knowledge_digest = digest.or(state.knowledge_digest.take());
+            }
+        }
+        if applied > 0 {
+            let name = self.trust.lock().unwrap_or_else(|p| p.into_inner()).get(peer_id).map(|p| p.name.clone()).unwrap_or_else(|| "a paired device".into());
+            self.emit("knowledge", format!("Synced {applied} source change{} from {name}", if applied == 1 { "" } else { "s" }));
+        }
+        applied
+    }
+
+    /// Pull from every online paired device. Blocking.
+    pub fn sync_knowledge(&self) -> usize {
+        let online: Vec<String> = self.peers.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|(_, s)| s.online).map(|(id, _)| id.clone()).collect();
+        online.iter().map(|id| self.sync_from(id)).sum()
+    }
+
+    /// Record a local library change and tell online peers to pull it now.
+    pub fn knowledge_changed(self: &Arc<Self>, message: String) {
+        self.emit("knowledge", message);
+        let node = self.clone();
+        std::thread::spawn(move || {
+            let online: Vec<String> = node.peers.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|(_, s)| s.online).map(|(id, _)| id.clone()).collect();
+            for peer_id in online {
+                let _ = node.rpc(&peer_id, &Op::KnowledgeNotify, Duration::from_secs(3));
+            }
+        });
+    }
+
+    pub fn knowledge_replicas(&self) -> Vec<ReplicaView> {
+        let mine = self.knowledge.digest();
+        let states = self.peers.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        self.trust
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .list()
+            .into_iter()
+            .map(|peer| {
+                let state = states.get(&peer.node_id).cloned().unwrap_or_default();
+                ReplicaView {
+                    in_sync: state.knowledge_digest.as_ref().map(|digest| *digest == mine),
+                    node_id: peer.node_id,
+                    name: peer.name,
+                    online: state.online,
+                }
+            })
+            .collect()
     }
 
     /// Refresh peers now, from async code.
@@ -794,6 +1256,9 @@ impl Node {
             providers: self.local_infos(),
             pairing: self.pairing_view(),
             discovery: self.discovery_status.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+            ocr: ocr::engine().map(|engine| engine.label()),
+            vision: vision::engine(),
+            checks: self.checks(),
         };
 
         let trusted = self.trust.lock().unwrap_or_else(|p| p.into_inner()).list();
@@ -817,6 +1282,7 @@ impl Node {
         nearby.sort_by(|a, b| a.name.cmp(&b.name));
 
         let states = self.peers.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let library = self.knowledge.stats();
         let peers = trusted
             .iter()
             .map(|peer| {
@@ -831,12 +1297,29 @@ impl Node {
                     addrs: self.peer_addrs(peer),
                     providers: state.providers,
                     paired_at: peer.paired_at,
+                    ocr: state.ocr.clone(),
+                    vision: state.vision.clone(),
+                    watches: state.watches.clone(),
+                    knowledge_synced: state.knowledge_digest.as_ref().map(|digest| *digest == library.digest),
                 }
             })
             .collect();
 
         let events = self.events.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect();
-        Snapshot { me, nearby, peers, events }
+        let now = now_ms();
+        let pair_requests = if me.pairing.is_some() {
+            self.pair_requests.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|r| now.saturating_sub(r.ts) < 120_000).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        let alerts = self
+            .watches
+            .alerts()
+            .into_iter()
+            .filter(|a| a.acked_at.map_or(true, |at| now.saturating_sub(at) < 600_000))
+            .take(10)
+            .collect();
+        Snapshot { me, nearby, peers, events, knowledge: library, pair_requests, alerts }
     }
 
     // ---- inference -----------------------------------------------------------
@@ -845,12 +1328,16 @@ impl Node {
         self.providers.iter().find(|p| p.id() == id)
     }
 
-    fn execute(&self, node_id: Option<&str>, provider_id: &str, req: &GenerateRequest) -> Result<GenerateResponse, ProviderError> {
+    fn execute(&self, node_id: Option<&str>, provider_id: &str, req: &GenerateRequest, publisher: Option<&InferPublisher>) -> Result<GenerateResponse, ProviderError> {
         match node_id {
             None => self
                 .provider(provider_id)
                 .ok_or_else(|| ProviderError::Unavailable("provider is not installed".into()))?
-                .generate(req),
+                .generate_stream(req, &mut |delta| {
+                    if let Some(publisher) = publisher {
+                        publisher.send(InferUpdate::Token { delta: delta.to_string() });
+                    }
+                }),
             Some(peer_id) => {
                 let op = Op::Generate { request: req.clone(), provider_id: provider_id.to_string() };
                 match self.rpc(peer_id, &op, GENERATE_TIMEOUT) {
@@ -868,15 +1355,34 @@ impl Node {
     }
 
     pub async fn infer(self: &Arc<Self>, req: InferRequest) -> Result<InferOutcome, InferFailure> {
+        self.infer_live(req, None).await
+    }
+
+    pub async fn infer_live(self: &Arc<Self>, req: InferRequest, publisher: Option<InferPublisher>) -> Result<InferOutcome, InferFailure> {
+        let retrieved = req.context.is_empty() && req.retrieve;
+        let context = if retrieved {
+            self.knowledge.search(req.query.as_deref().unwrap_or(&req.prompt), RETRIEVED_PASSAGES)
+        } else {
+            req.context
+        };
         let generate = GenerateRequest {
             request_id: pairing::random_session(),
             prompt: req.prompt,
-            context: req.context,
+            context,
             model: req.model,
             max_output_tokens: req.max_output_tokens,
+            reasoning: req.reasoning,
             privacy: req.privacy,
             origin: self.id().to_string(),
+            system: req.system,
+            format: req.format,
+            temperature: req.temperature,
+            seed: req.seed,
         };
+        if let Some(publisher) = publisher.as_ref() {
+            publisher.send(InferUpdate::Started { request_id: generate.request_id.clone() });
+            publisher.send(InferUpdate::Context { items: generate.context.clone() });
+        }
         let plan = router::plan(
             &generate,
             &req.strategy,
@@ -886,11 +1392,18 @@ impl Node {
             &self.peer_caps(),
         );
         if plan.candidates.is_empty() {
-            return Err(InferFailure {
+            let failure = InferFailure {
                 message: explain_no_candidates(&plan.rejected, generate.privacy),
                 route: vec![],
                 rejected: plan.rejected,
-            });
+            };
+            if let Some(publisher) = publisher.as_ref() {
+                publisher.send(InferUpdate::Failed { failure: failure.clone() });
+            }
+            return Err(failure);
+        }
+        if let Some(publisher) = publisher.as_ref() {
+            publisher.send(InferUpdate::Candidates { count: plan.candidates.len() });
         }
 
         let mut route = Vec::new();
@@ -899,8 +1412,15 @@ impl Node {
             let request = generate.clone();
             let target = candidate.node_id.clone();
             let provider_id = candidate.provider.id.clone();
-            let started = Instant::now();
-            let result = tokio::task::spawn_blocking(move || node.execute(target.as_deref(), &provider_id, &request))
+            if let Some(publisher) = publisher.as_ref() {
+                publisher.send(InferUpdate::Attempt {
+                    node_name: candidate.node_name.clone(),
+                    provider: candidate.provider.label.clone(),
+                });
+            }
+                let started = Instant::now();
+            let task_publisher = publisher.clone();
+            let result = tokio::task::spawn_blocking(move || node.execute(target.as_deref(), &provider_id, &request, task_publisher.as_ref()))
                 .await
                 .unwrap_or_else(|e| Err(ProviderError::Failed(e.to_string())));
             match result {
@@ -935,12 +1455,20 @@ impl Node {
                         "attempts": route.len(),
                         "outcome": "served",
                     }));
-                    return Ok(InferOutcome {
-                        text: response.text,
+                    // Workflows ask for JSON; leave their output untouched.
+                    let text = if generate.format.is_some() { response.text } else { crate::prompt::strip_unknown_citations(&response.text, &generate.context) };
+                    let confidence = crate::confidence::assess(&text, &generate.context, retrieved);
+                    let outcome = InferOutcome {
+                        text,
                         served_by,
                         latency_ms: started.elapsed().as_millis() as u64,
                         route,
-                    });
+                        confidence,
+                    };
+                    if let Some(publisher) = publisher.as_ref() {
+                        publisher.send(InferUpdate::Done { outcome: outcome.clone() });
+                    }
+                    return Ok(outcome);
                 }
                 Err(error) => {
                     if let Some(id) = &candidate.node_id {
@@ -963,16 +1491,20 @@ impl Node {
             "attempts": route.len(),
             "outcome": "all providers failed",
         }));
-        Err(InferFailure {
+        let failure = InferFailure {
             message: "Every eligible provider failed.".into(),
             route,
             rejected: plan.rejected,
-        })
+        };
+        if let Some(publisher) = publisher.as_ref() {
+            publisher.send(InferUpdate::Failed { failure: failure.clone() });
+        }
+        Err(failure)
     }
 
     // ---- server side of sealed ops --------------------------------------------
 
-    fn handle_sealed(&self, env: Envelope) -> Result<Envelope, ApiError> {
+    fn handle_sealed(self: &Arc<Self>, env: Envelope) -> Result<Envelope, ApiError> {
         let forbidden = |m: &str| (StatusCode::FORBIDDEN, m.to_string());
         if env.to != self.id() {
             return Err(forbidden("not addressed to this node"));
@@ -998,7 +1530,7 @@ impl Node {
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
     }
 
-    fn dispatch(&self, peer: &TrustedPeer, op: Op) -> Reply {
+    fn dispatch(self: &Arc<Self>, peer: &TrustedPeer, op: Op) -> Reply {
         match op {
             Op::Ping => Reply::Pong,
             Op::Capabilities => Reply::Capabilities {
@@ -1007,9 +1539,31 @@ impl Node {
                     name: self.cfg.name.clone(),
                     platform: self.cfg.platform.clone(),
                     providers: self.shared_providers(),
+                    ocr: ocr::engine().map(|engine| engine.label()),
+                    vision: vision::engine(),
+                    knowledge_digest: self.knowledge.digest(),
+                    watches: self.watches.summaries(),
                 },
             },
+            Op::Describe { name: _, data } => match ocr::decode(&data).and_then(|bytes| vision::describe(&bytes, None)) {
+                Ok(text) => Reply::Described { text },
+                Err(message) => Reply::Error { code: "unavailable".into(), message },
+            },
+            Op::Ocr { name, data } => match ocr::decode(&data).and_then(|bytes| ocr::recognize(&name, &bytes)) {
+                Ok(text) => Reply::OcrText { text },
+                Err(message) => Reply::Error { code: "unavailable".into(), message },
+            },
+            Op::KnowledgeManifest => Reply::KnowledgeManifest { entries: self.knowledge.manifest() },
+            Op::KnowledgeFetch { ids } => Reply::KnowledgeSources { sources: self.knowledge.export(&ids, SYNC_BATCH_BYTES) },
+            Op::KnowledgeNotify => {
+                let node = self.clone();
+                let peer_id = peer.node_id.clone();
+                std::thread::spawn(move || node.sync_from(&peer_id));
+                Reply::Pong
+            }
             Op::Generate { request, provider_id } => self.serve_generate(peer, request, &provider_id),
+            Op::Alert { alert } => self.receive_alert(peer, alert),
+            Op::AlertAck { id, by } => self.receive_ack(&id, &by),
         }
     }
 
@@ -1056,6 +1610,16 @@ impl Node {
     }
 }
 
+/// After a complete pull this replica holds everything the peer listed. If the
+/// peer listed everything this replica holds, the two are identical.
+fn entries_digest_hint(store: &KnowledgeStore, remote: &[crate::knowledge::ManifestEntry]) -> Option<String> {
+    let mut mine = store.manifest();
+    let mut theirs = remote.to_vec();
+    mine.sort_by(|a, b| a.id.cmp(&b.id));
+    theirs.sort_by(|a, b| a.id.cmp(&b.id));
+    (mine == theirs).then(|| store.digest())
+}
+
 fn explain_no_candidates(rejected: &[Rejection], privacy: Privacy) -> String {
     if rejected.is_empty() {
         return "No inference provider is available on this device or on paired devices.".into();
@@ -1076,6 +1640,238 @@ fn explain_no_candidates(rejected: &[Rejection], privacy: Privacy) -> String {
     text
 }
 
+// ---- workflows, analysis, OCR delegation, tap-to-connect ---------------------------
+
+struct NodeEnv {
+    node: Arc<Node>,
+    handle: tokio::runtime::Handle,
+}
+
+impl Env for NodeEnv {
+    fn retrieve(&self, query: &str, limit: usize) -> Vec<ContextItem> {
+        self.node.knowledge.search(query, limit)
+    }
+
+    fn generate(&self, call: &LlmCall) -> Result<(String, String), String> {
+        let request = InferRequest {
+            prompt: call.prompt.clone(),
+            context: vec![],
+            model: None,
+            max_output_tokens: Some(call.max_tokens),
+            reasoning: false,
+            system: Some(call.system.clone()),
+            format: Some(call.schema.clone()),
+            temperature: Some(0.0),
+            seed: Some(call.seed),
+            privacy: call.privacy,
+            // Constrained JSON output needs a capable model; a phone's own
+            // small model hands the step to a stronger paired one.
+            strategy: Strategy::MostCapable,
+            retrieve: false,
+            query: None,
+        };
+        match self.handle.block_on(self.node.infer(request)) {
+            Ok(outcome) => Ok((outcome.text, format!("{} · {}", outcome.served_by.node_name, outcome.served_by.model))),
+            Err(failure) => Err(failure.message),
+        }
+    }
+
+    fn library_digest(&self) -> String {
+        self.node.knowledge.digest()
+    }
+}
+
+impl Node {
+    pub fn workflows(&self) -> &WorkflowStore {
+        &self.workflows
+    }
+
+    /// Run a workflow. An identical question (same workflow, inputs and
+    /// library) returns the recorded answer unless `fresh` is set.
+    pub async fn run_workflow(self: &Arc<Self>, id: &str, inputs: serde_json::Value, fresh: bool) -> Result<Run, String> {
+        let definition = self.workflows.get(id).ok_or("There is no workflow with that id.")?;
+        let normalized = definition.normalize_inputs(&inputs)?;
+        let digest = workflow::run_digest(&definition, &normalized, &self.knowledge.digest());
+        if !fresh {
+            if let Some(recorded) = self.workflows.recorded(&digest) {
+                return Ok(recorded);
+            }
+        }
+        let env = NodeEnv { node: self.clone(), handle: tokio::runtime::Handle::current() };
+        let to_run = definition.clone();
+        let run = tokio::task::spawn_blocking(move || workflow::run(&to_run, &inputs, &env)).await.map_err(|e| e.to_string())??;
+        self.workflows.record(&run);
+        // Inputs may be sensitive, so the trail keeps only hashes.
+        self.audit.append(&json!({
+            "ts": now_ms(),
+            "role": "workflow",
+            "workflow": run.workflow,
+            "version": run.version,
+            "digest": run.digest,
+            "output_hash": run.output_hash,
+            "took_ms": run.took_ms,
+        }));
+        self.emit("workflow", format!("Ran “{}” in {} ms", definition.name, run.took_ms));
+        Ok(run)
+    }
+
+    pub fn analysis_status(&self) -> AnalysisStatus {
+        self.analysis.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Have the local model summarise every source that has no analysis yet,
+    /// one at a time, in the background. Returns how many were queued.
+    pub fn analyse_library(self: &Arc<Self>, redo: bool) -> usize {
+        let ids = if redo { self.knowledge.live_ids() } else { self.knowledge.pending_abstraction() };
+        if ids.is_empty() {
+            return 0;
+        }
+        {
+            let mut status = self.analysis.lock().unwrap_or_else(|p| p.into_inner());
+            if status.running {
+                return 0;
+            }
+            *status = AnalysisStatus { running: true, total: ids.len(), ..Default::default() };
+        }
+        let node = self.clone();
+        let queued = ids.len();
+        tokio::spawn(async move {
+            #[derive(Deserialize)]
+            struct Out {
+                summary: String,
+                topics: Vec<String>,
+                terms: Vec<Term>,
+                questions: Vec<String>,
+            }
+            let mut in_a_row = 0;
+            for id in ids {
+                let Some(source) = node.knowledge.get(&id) else { continue };
+                let text: String = source.body.chars().take(9_000).collect();
+                let outcome = node.run_workflow("document-abstract", json!({ "title": source.title, "text": text }), false).await.and_then(|run| {
+                    let model = run.trace.last().and_then(|t| t.note.clone()).unwrap_or_default();
+                    let out: Out = serde_json::from_value(run.output).map_err(|e| e.to_string())?;
+                    Ok(Abstraction { summary: out.summary, topics: out.topics, terms: out.terms, questions: out.questions, model, generated_at: now_ms() })
+                });
+                let mut status = node.analysis.lock().unwrap_or_else(|p| p.into_inner());
+                match outcome {
+                    Ok(abstraction) => {
+                        drop(status);
+                        let _ = node.knowledge.set_abstraction(&id, abstraction);
+                        node.analysis.lock().unwrap_or_else(|p| p.into_inner()).done += 1;
+                        in_a_row = 0;
+                    }
+                    Err(error) => {
+                        status.failed += 1;
+                        status.last_error = Some(error);
+                        in_a_row += 1;
+                        // No model is answering; stop rather than fail every source.
+                        if in_a_row >= 2 {
+                            break;
+                        }
+                    }
+                }
+            }
+            let done = {
+                let mut status = node.analysis.lock().unwrap_or_else(|p| p.into_inner());
+                status.running = false;
+                status.done
+            };
+            node.knowledge_changed(format!("Analysed {done} source{}", if done == 1 { "" } else { "s" }));
+        });
+        queued
+    }
+
+    /// Read an image or scanned PDF with this device's OCR engine, or ask a
+    /// paired device that has one. Blocking.
+    pub fn recognize_anywhere(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        let mut local_error = None;
+        if ocr::engine().is_some() {
+            match ocr::recognize(name, bytes) {
+                Ok(text) if !text.trim().is_empty() => return Ok(text),
+                Ok(_) => local_error = Some("No text was recognised.".to_string()),
+                Err(e) => local_error = Some(e),
+            }
+        }
+        if bytes.len() > 5 * 1024 * 1024 {
+            return Err(local_error.unwrap_or_else(|| "This file is too large to send to a paired device for text recognition (5 MB limit).".into()));
+        }
+        let capable: Vec<String> = self
+            .peers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(_, state)| state.online && state.ocr.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut last = local_error.unwrap_or_else(|| "No text recognition is available on this device or on a paired device. On a Mac, scripts/start-desktop.sh builds the Apple Vision helper.".into());
+        for id in capable {
+            match self.rpc(&id, &Op::Ocr { name: name.to_string(), data: b64(bytes) }, Duration::from_secs(200)) {
+                Ok((Reply::OcrText { text }, _)) => return Ok(text),
+                Ok((Reply::Error { message, .. }, _)) => last = message,
+                Ok(_) => last = "unexpected reply".into(),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// Describe a photo with this device's vision model, or send it to a paired
+    /// device that has one. Blocking.
+    pub fn describe_anywhere(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        if vision::engine().is_some() {
+            return vision::describe(bytes, None);
+        }
+        if bytes.len() > 5 * 1024 * 1024 {
+            return Err("This photo is too large to send to a paired device (5 MB limit).".into());
+        }
+        let capable: Vec<String> = self
+            .peers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(_, state)| state.online && state.vision.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut last = "No vision model is available on this device or on a paired device.".to_string();
+        for id in capable {
+            match self.rpc(&id, &Op::Describe { name: name.to_string(), data: b64(bytes) }, Duration::from_secs(200)) {
+                Ok((Reply::Described { text }, _)) => return Ok(text),
+                Ok((Reply::Error { message, .. }, _)) => last = message,
+                Ok(_) => last = "unexpected reply".into(),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// Ask another device to show its pairing code (the tap-to-connect step).
+    /// Returns the device's name and id. Blocking.
+    pub fn request_pairing_blocking(&self, addrs: &[String]) -> Result<(String, String), String> {
+        let mut last = "no address to try".to_string();
+        for addr in addrs {
+            let attempt = (|| {
+                let target = Self::fetch_descriptor(addr)?;
+                if !target.verify() {
+                    return Err("that device's identity signature is invalid".to_string());
+                }
+                agent(Duration::from_secs(5))
+                    .post(&format!("http://{addr}/amp/v1/pair/request"))
+                    .send_json(self.signed_descriptor())
+                    .map_err(|e| match e {
+                        ureq::Error::Status(429, _) => "That device was asked a moment ago. Wait a few seconds and try again.".to_string(),
+                        other => http_err(other),
+                    })?;
+                Ok((clean_label(&target.descriptor.name, 48), target.descriptor.node_id))
+            })();
+            match attempt {
+                Ok(found) => return Ok(found),
+                Err(e) => last = format!("{addr}: {e}"),
+            }
+        }
+        Err(last)
+    }
+}
+
 // ---- routers ---------------------------------------------------------------
 
 fn peer_router() -> Router<Arc<Node>> {
@@ -1083,7 +1879,8 @@ fn peer_router() -> Router<Arc<Node>> {
         .route("/amp/v1/node", get(h_node))
         .route("/amp/v1/pair/start", post(h_pair_start))
         .route("/amp/v1/pair/finish", post(h_pair_finish))
-        .route("/amp/v1/sealed", post(h_sealed))
+        .route("/amp/v1/pair/request", post(h_pair_request))
+        .route("/amp/v1/sealed", post(h_sealed).layer(DefaultBodyLimit::max(MAX_SEALED_BYTES)))
 }
 
 /// Control routes for the operator console. Generic over the app state so it
@@ -1096,12 +1893,71 @@ where
 {
     Router::new()
         .route("/state", get(h_state::<S>))
+        .route("/events", get(h_events::<S>))
         .route("/providers", get(h_providers::<S>))
         .route("/pairing/open", post(h_pairing_open::<S>))
         .route("/pairing/close", post(h_pairing_close::<S>))
         .route("/pairing", post(h_pair::<S>))
         .route("/pairing/forget", post(h_forget::<S>))
+        .route("/peers/addrs", post(h_peer_addrs::<S>))
+        .route("/pairing/request", post(h_request_pairing::<S>))
+        .route("/providers/verify", post(h_verify::<S>))
         .route("/infer", post(h_infer::<S>))
+        .route("/infer/stream", post(h_infer_stream::<S>))
+        .nest("/knowledge", crate::knowledge_api::router::<S>())
+        .nest("/workflows", crate::workflow_api::router::<S>())
+        .nest("/watches", crate::watch_api::router::<S>())
+}
+
+async fn h_events<S>(State(state): State<S>) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let node = Arc::<Node>::from_ref(&state);
+    let snapshot = node.snapshot();
+    let receiver = node.subscribe_events();
+    let initial = stream::once(async move {
+        Ok(SseEvent::default().event("snapshot").json_data(snapshot).expect("serialize snapshot"))
+    });
+    // A stopped node ends the stream, so clients see the server go away.
+    let updates = stream::unfold((receiver, node), |(mut receiver, node)| async move {
+        let event = match receiver.recv().await {
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => SseEvent::default().event("change").data("{}"),
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+        };
+        if node.is_stopped() {
+            return None;
+        }
+        Some((Ok(event), (receiver, node)))
+    });
+    Sse::new(initial.chain(updates)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("alive"))
+}
+
+async fn h_infer_stream<S>(
+    State(state): State<S>,
+    Json(req): Json<InferRequest>,
+) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let node = Arc::<Node>::from_ref(&state);
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<InferUpdate>();
+    let publisher = InferPublisher::new(move |update| {
+        let _ = sender.send(update);
+    });
+    tokio::spawn(async move {
+        let _ = node.infer_live(req, Some(publisher)).await;
+    });
+    let updates = stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|update| {
+            let event = SseEvent::default()
+                .event("update")
+                .json_data(update)
+                .expect("serialize inference update");
+            (Ok(event), receiver)
+        })
+    });
+    Sse::new(updates).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("alive"))
 }
 
 // ---- peer handlers ---------------------------------------------------------
@@ -1151,6 +2007,54 @@ async fn h_pair_start(
     Ok(Json(PairStartResp { session, spake: msg }))
 }
 
+/// Another device tapped this one: open the pairing window and show the code
+/// on this screen. The code never travels back to the asker, and requests are
+/// rate-limited so a neighbour cannot spam the window open.
+async fn h_pair_request(State(n): State<Arc<Node>>, Json(req): Json<SignedDescriptor>) -> Result<Json<serde_json::Value>, ApiError> {
+    if !req.verify() {
+        return Err((StatusCode::BAD_REQUEST, "identity signature is invalid".into()));
+    }
+    if req.descriptor.node_id == n.id() {
+        return Err((StatusCode::BAD_REQUEST, "cannot pair a node with itself".into()));
+    }
+    {
+        let mut last = n.last_pair_request.lock().unwrap_or_else(|p| p.into_inner());
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(4)) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "asked too recently".into()));
+        }
+        *last = Some(Instant::now());
+    }
+    if n.pairing_view().is_none() {
+        n.open_pairing();
+    }
+    let name = clean_label(&req.descriptor.name, 48);
+    {
+        let mut requests = n.pair_requests.lock().unwrap_or_else(|p| p.into_inner());
+        requests.retain(|r| r.node_id != req.descriptor.node_id);
+        requests.push(PairRequestView { node_id: req.descriptor.node_id.clone(), name: name.clone(), ts: now_ms() });
+        requests.truncate(8);
+    }
+    n.emit("pairing", format!("{name} wants to connect. Enter the code shown here on it."));
+    Ok(Json(json!({ "status": "code_shown" })))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RequestPairing {
+    addrs: Vec<String>,
+}
+
+async fn h_request_pairing<S>(State(state): State<S>, Json(req): Json<RequestPairing>) -> Result<Json<serde_json::Value>, ApiError>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let node = Arc::<Node>::from_ref(&state);
+    let (name, node_id) = tokio::task::spawn_blocking(move || node.request_pairing_blocking(&req.addrs))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(json!({ "status": "code_shown", "name": name, "node_id": node_id })))
+}
+
 async fn h_pair_finish(
     State(n): State<Arc<Node>>,
     Json(req): Json<PairFinishReq>,
@@ -1195,6 +2099,14 @@ async fn h_pair_finish(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     n.close_pairing();
     n.emit("paired", format!("Paired with {}", peer.name));
+    // The other side records the pairing only after it gets this reply, so
+    // give it a moment before the first capabilities request.
+    let node = n.clone();
+    let fresh = peer.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        node.refresh_peer(&fresh);
+    });
     let confirm = hex::encode(pairing::confirm_mac(&session.key, "R", &session.initiator_id, n.id()));
     Ok(Json(PairFinishResp { confirm }))
 }
@@ -1221,6 +2133,23 @@ where
     Arc<Node>: FromRef<S>,
 {
     Json(Arc::<Node>::from_ref(&state).local_infos())
+}
+
+/// Run the capability probe against every ready model on this device now.
+async fn h_verify<S>(State(state): State<S>) -> Json<serde_json::Value>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let node = Arc::<Node>::from_ref(&state);
+    let worker = node.clone();
+    let ids: Vec<String> = node.local_infos().into_iter().filter(|i| i.ready).map(|i| i.id).collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for id in ids {
+            let _ = worker.verify_provider(&id);
+        }
+    })
+    .await;
+    Json(json!({ "checks": node.checks(), "providers": node.local_infos() }))
 }
 
 async fn h_pairing_open<S>(State(state): State<S>) -> Json<PairingView>
@@ -1266,6 +2195,27 @@ where
         .forget(&req.node_id)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "removed": removed })))
+}
+
+#[derive(Deserialize)]
+struct PeerAddrsRequest {
+    node_id: String,
+    addrs: Vec<String>,
+}
+
+async fn h_peer_addrs<S>(
+    State(state): State<S>,
+    Json(req): Json<PeerAddrsRequest>,
+) -> Result<Json<serde_json::Value>, ApiError>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let node = Arc::<Node>::from_ref(&state);
+    let online = tokio::task::spawn_blocking(move || node.add_peer_addrs(&req.node_id, &req.addrs))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(json!({ "online": online })))
 }
 
 async fn h_infer<S>(

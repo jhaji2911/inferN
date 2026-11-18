@@ -90,6 +90,199 @@ Every served and requested turn is appended to `data/mesh/mesh-audit.jsonl` with
 the prompt's SHA-256 only — the audit trail proves what ran where without
 retaining prompt content.
 
+### Live updates and shared retrieval
+
+- `POST /mesh/infer/stream` is a Server-Sent Events endpoint. It emits started,
+  candidate count, route attempt, token, final outcome, and failure events.
+  Ollama streams answer tokens; providers without token streaming (AICore,
+  OpenCode) still report their attempt immediately and the final outcome.
+- `GET /mesh/events` streams mesh topology changes (pairing, peers online or
+  offline, discovery). Clients keep a polling fallback.
+- Requests carry `reasoning: false` by default. The cell's default Ollama model
+  is `qwen3:4b-instruct`. Plain `qwen3:4b` is the thinking-only build: it ignores
+  `think: false` and reasons for hundreds of tokens before every answer (about
+  10 s versus 1 s for the same question on an M-series Mac). The provider
+  prefers instruct builds for direct answers and only picks a thinking build
+  when a request sets `reasoning: true`. Models are loaded at start-up and kept
+  in memory for 30 minutes.
+- `POST /mesh/infer` and `/mesh/infer/stream` retrieve passages from the node's
+  source library by default (`retrieve: false` turns it off; `query` sets what
+  to search for when the prompt carries a whole conversation). The stream emits
+  the retrieved passages as a `context` update before routing.
+
+## Source library
+
+The library is a replicated store, not a hosted database: every node keeps a
+full copy under `<data>/mesh/knowledge/` (one JSON file per source), so
+retrieval works offline, on the phone, and with any provider.
+
+- **Ingestion** — `POST /knowledge/upload` (multipart, any number of files),
+  `/knowledge/url`, `/knowledge/note`. Text is extracted from PDF, DOCX, PPTX,
+  XLSX, ODT/ODS/ODP, EPUB, RTF, HTML/XML and any UTF-8/UTF-16 text file. Media
+  files are refused with a reason. The phone's node serves the same routes at
+  `http://127.0.0.1:7777/knowledge`; the cell serves them at `/knowledge` and
+  `/mesh/knowledge`.
+- **Identity** — a source id is the hash of its kind and origin (file path,
+  URL, or note title), so ingesting the same file on two devices updates one
+  source instead of creating two.
+- **Replication** — each `capabilities` reply carries a digest of the library.
+  When digests differ, a node sends `knowledge_manifest` (id, version,
+  tombstone per source) and pulls what is newer with `knowledge_fetch`, in
+  batches of about 2 MB. A local change also sends `knowledge_notify` so peers
+  pull immediately. Conflicts resolve last-writer-wins on `updated_at`;
+  deletions replicate as tombstones. All of it travels in sealed envelopes, so
+  only paired devices can read or change the library.
+- **Retrieval** — BM25 over ~1,200-character passages with a cached index. The
+  score is the share of the question's term weight a passage covers.
+- `GET /knowledge` lists sources, statistics, and whether each paired device is
+  in sync; `POST /knowledge/sync` pulls now; `DELETE /knowledge/{id}` removes a
+  source everywhere.
+
+### Tap to connect
+
+A device that sees another on the network can ask it to show a pairing code
+instead of the user opening a window there first:
+
+1. `POST /amp/v1/pair/request` (body: the asker's signed descriptor). The
+   receiver verifies the signature, opens its pairing window if it is closed,
+   records who asked, and shows the code on its own screen. The code never
+   travels back to the asker. One request is accepted every 4 seconds, so a
+   neighbour cannot hold the window open.
+2. The user types the code on the asking device, which runs the normal SPAKE2
+   flow. Wrong codes use up the same three attempts.
+
+The control API exposes this as `POST /pairing/request {addrs}`, and a snapshot
+lists the waiting `pair_requests` so every screen can show "X wants to connect".
+
+## Workflows
+
+A workflow is JSON with typed inputs, ordered steps and an output map, run with
+`POST /workflows/{id}/run {inputs, fresh?}`.
+
+- **Steps** — `rules` (first matching rule sets the outputs; no model),
+  `retrieve` (passages from the library), `llm` (a JSON Schema the reply must
+  satisfy). Any step can carry a `when` condition. `{{path}}` reads an input or
+  an earlier step, keeping its type when it is the whole value.
+- **Deterministic parts** — inputs are validated and coerced before anything
+  runs; rules are data lookups; model calls use temperature 0 and a fixed seed,
+  with Ollama constrained decoding (`format`) and a validator that rejects and
+  retries any reply that breaks the schema or switches writing system. A reply
+  is never returned unless it conforms.
+- **Replay** — a run is keyed by a digest of the workflow, the normalised
+  inputs and, for workflows that retrieve, the library. A repeated question
+  returns the recorded answer (`cached: true`); `fresh: true` generates again.
+  Regenerating is usually, not always, byte-identical: the first generation
+  after unrelated requests can differ slightly because of the model server's
+  prompt cache, so decisions should come from `rules` fields.
+- **Where** — built-in workflows ship in the binary; custom ones are stored per
+  device (`PUT /workflows/{id}`). Model steps use the most capable model that the
+  workflow's `privacy` allows (built-ins: `mesh`), so a phone hands them to a
+  desktop model. The audit trail records hashes, not inputs.
+
+Built-ins: `cold-chain-triage`, `equipment-fault-intake`, `document-abstract`.
+
+## Text recognition and photo vision
+
+Nothing is downloaded for these. `aetherion-ocr` (`tools/ocr/ocr.swift`) wraps
+the macOS Vision framework and reads images and scanned PDFs offline;
+`scripts/start-desktop.sh` builds it. On Android the app bundles ML Kit's text
+recogniser (images only) and, when the phone's Gemini Nano has passed a
+self-test, uses it to describe photos and as a fallback reader. An Ollama model
+that is already installed is used if present (`AETHERION_OCR_MODEL`,
+`AETHERION_VISION_MODEL`). `capabilities.ocr` and `capabilities.vision`
+advertise what a node can do, and a node with neither sends the file to a paired
+one over the sealed channel (`ocr` and `describe` ops, 5 MB limit).
+
+`POST /knowledge/upload?describe=true` stores a photo as a `photo` source: the
+description, then any text read from it. The image itself is not kept.
+
+## Model capability checks
+
+A model is not trusted with a JSON schema because it claims to be capable.
+`ProviderInfo.features` lists what it has shown: Ollama declares `structured`
+(constrained decoding); any other model, such as the phone's Gemini Nano, must
+pass a probe. The probe asks it to read a short fault report and answer in JSON
+that matches a schema and counts the torn seals correctly (3 tries). The result
+is in `me.checks`, the model gains `structured` (or a `failed the JSON check`
+constraint, visible to peers), and the router refuses any request with a
+`format` to a provider without `structured`. Models that could not be asked
+(busy, backgrounded) are retried after two minutes. `POST /providers/verify`
+runs it now. Document analysis and workflows therefore run on the most capable
+verified model in the mesh, which for a phone is usually a paired desktop.
+
+On Android the app also asks the device for its real token limit
+(`getTokenLimit`) instead of assuming one, and sizes the prompt budget from it.
+
+## Starter pack and analysis
+
+`POST /knowledge/seed {pack}` installs written reference documents (cold chain,
+refrigeration, irrigation, lockout/tagout, incident reporting, glossary). They
+are authored text, not model output. `POST /knowledge/analyse` has the local
+model summarise each source (`document-abstract`) into a summary, topics, key
+terms and the questions it answers. The result is stored on the source,
+replicates with it, adds a summary passage to retrieval, and feeds
+`GET /knowledge/domains` (topic map and glossary).
+
+## Watches
+
+A watch is something a device keeps an eye on: a fridge display seen through
+a phone camera, or values a sensor posts. Each reading climbs a ladder, and
+stops at the first level that is sure:
+
+| Level | What runs | Cost |
+|---|---|---|
+| 0 Sense | The frame is read on the device (Apple Vision, ML Kit; the vision model if text gives no number). A jump no fridge can make is held as a misread until the next frame agrees. | ~0.3 s |
+| 1 Rules | Limits held for N minutes, a fast rise towards the limit, an unreadable display. Normal readings stop here. | 0 ms |
+| 2 Local model | The small model on this device judges the recent readings (checked JSON: ok, watch or alert). The rules' facts are stated for it, since small models misread a series. | 3–4 s |
+| 3 Escalate | On a breach, or if level 2 says alert, the watch's workflow (cold-chain triage) runs on the most capable device, against the site's procedures. | 7–20 s |
+| 4 People | An alert goes to every paired device with sound and haptics, repeats every 5 minutes, and clears everywhere when anyone acknowledges it. | — |
+
+The rules can always overrule the model: a breach escalates even if the
+local model is calm. After an acknowledgement the same watch raises no new
+alert for 30 minutes. A watch whose readings stop raises its own alert.
+
+Readings come from the Watch screen's camera mode (a frame every N seconds,
+read on that device) or `POST /mesh/watches/:id/reading {value, source}`,
+which is also how a sensor or plugin feeds one. Routes: `GET/POST
+/mesh/watches`, `DELETE /mesh/watches/:id`, `POST /mesh/watches/:id/frame`
+(image body), `GET /mesh/watches/alerts`, `POST
+/mesh/watches/alerts/:id/ack`. Alerts travel as sealed `Alert` and `AlertAck`
+ops, so only paired devices see them.
+
+## Offline hotspot
+
+With no router at all, the phone makes the network. **Devices → Start offline
+hotspot** starts an Android local-only hotspot: a Wi-Fi network with no
+internet behind it, with a name and password Android generates fresh each time.
+The phone keeps its normal Wi-Fi too, if it had any.
+
+The hotspot's name and password travel in the Bluetooth packet the phone
+already advertises (`v: 2`, field `hotspot`), with the hotspot address listed
+first. On the Mac:
+
+- a device that is not paired yet shows **Offline hotspot · tap to connect**.
+  Connect joins the hotspot, then pairs with the code from the same packet;
+- a paired device that is offline shows **Offline hotspot nearby · tap to
+  join**. Joining moves the Mac onto the hotspot and gives the node the new
+  address (`POST /mesh/peers/addrs`). No new pairing is needed.
+
+The Mac joins with `networksetup` and has no internet over Wi-Fi while it is on
+the hotspot. **Leave hotspot** (and quitting the app) forgets the network and
+turns Wi-Fi off and on, so macOS rejoins its usual network.
+
+Security: the Bluetooth packet is readable by anyone nearby, so knowing the
+hotspot password gives network access only. Mesh traffic over the hotspot is
+sealed with the pairing keys, as on any network, and a device that is not
+paired is refused. An address from Bluetooth is only a hint: a wrong one fails,
+it cannot impersonate a peer. The pairing code in the same packet is the
+weaker part: someone within Bluetooth range during the two-minute window could
+read it and pair first.
+
+Android can refuse a hotspot to an app in the background, so start it with
+inferN open (a locked screen with inferN on top worked on a Pixel 9). On other
+desktops, join the hotspot from the system Wi-Fi menu; the node finds the phone
+at its address as usual.
+
 ## Ports and addresses
 
 The cell (port 8080) nests the mesh control API under `/mesh`. The mesh peer

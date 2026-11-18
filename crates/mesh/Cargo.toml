@@ -11,9 +11,13 @@ serde_json.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
-axum = "0.7"
+axum = { version = "0.7", features = ["multipart"] }
+futures-util = "0.3"
 tower-http = { version = "0.5", features = ["cors"] }
-ureq = { version = "2", default-features = false, features = ["json"] }
+# TLS is needed to ingest https:// web sources.
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+pdf-extract = "0.12.1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 mdns-sd = "0.21"
 if-addrs = "0.15"
 spake2 = "0.4"

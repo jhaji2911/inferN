@@ -55,6 +55,71 @@ impl<R: Runtime> DevicePlugin<R> {
         }
     }
 
+    /// Read the text in an image (base64) on this device. Android only.
+    pub fn recognize(&self, data: &str) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::recognize(&self.0, data);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, data);
+            Err("on-device text recognition is only available on Android".into())
+        }
+    }
+
+    /// What Gemini Nano reports about itself (token limit, structured output).
+    pub fn capabilities(&self) -> Result<serde_json::Value, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::capabilities(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Err("only available on Android".into())
+        }
+    }
+
+    /// Describe an image (base64) with the on-device model. Android only.
+    pub fn describe(&self, data: &str, prompt: &str) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::describe(&self.0, data, prompt);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, data, prompt);
+            Err("only available on Android".into())
+        }
+    }
+
+    /// Self-test of image input: did the model read a drawn label correctly?
+    pub fn vision_probe(&self) -> Result<(bool, String), String> {
+        #[cfg(mobile)]
+        {
+            return mobile::vision_probe(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Err("only available on Android".into())
+        }
+    }
+
+    /// A short haptic effect: selection, tick, click, success, warning, error or alert.
+    pub fn haptic(&self, kind: &str) -> Result<(), String> {
+        #[cfg(mobile)]
+        {
+            return mobile::haptic(&self.0, kind);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, kind);
+            Ok(())
+        }
+    }
+
     /// Advertise a pairing payload over BLE (phone).
     pub fn advertise(&self, payload: &str) -> Result<String, String> {
         #[cfg(mobile)]
@@ -77,6 +142,25 @@ impl<R: Runtime> DevicePlugin<R> {
         {
             let _ = &self.0;
             Err("BLE advertising is only available on Android".into())
+        }
+    }
+
+    /// The phone's offline hotspot. `action` is start, stop or status.
+    pub fn hotspot(&self, action: &str) -> Result<serde_json::Value, String> {
+        let command = match action {
+            "start" => "hotspotStart",
+            "stop" => "hotspotStop",
+            "status" => "hotspotStatus",
+            other => return Err(format!("unknown hotspot action: {other}")),
+        };
+        #[cfg(mobile)]
+        {
+            return mobile::hotspot(&self.0, command);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, command);
+            Err("The offline hotspot runs on the phone.".into())
         }
     }
 }

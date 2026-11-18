@@ -25,3 +25,6 @@ plugins/*/android/.tauri/
 # misc
 .DS_Store
 *.log
+
+# Built by app/src-tauri/build.rs
+/app/src-tauri/binaries

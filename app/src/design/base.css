@@ -174,6 +174,162 @@ h1, h2, h3, h4 {
   color: var(--info);
 }
 
+/* ---- segmented control ---- */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.segmented button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 11px;
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.segmented button:hover { color: var(--fg); }
+.segmented button.active {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* ---- switch ---- */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.switch-row:disabled { opacity: 0.5; cursor: not-allowed; }
+.switch-row > .grow { display: flex; flex-direction: column; gap: 2px; }
+.switch-description { display: block; }
+.switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: none;
+  background: var(--border-strong);
+  border-radius: 999px;
+  transition: background var(--dur) var(--ease);
+}
+.switch-track > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--dur) var(--ease);
+}
+.switch-track.on { background: var(--accent); }
+.switch-track.on > span { transform: translateX(16px); }
+
+/* ---- callout ---- */
+.callout {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+  background: var(--info-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.callout-warning { border-left-color: var(--warning); background: var(--warning-soft); }
+.callout-error { border-left-color: var(--error); background: var(--error-soft); }
+.callout-success { border-left-color: var(--success); background: var(--success-soft); }
+
+/* ---- live indicators ---- */
+.live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+  animation: pulse 2s var(--ease) infinite;
+}
+.live-dot.idle { background: var(--fg-faint); box-shadow: none; animation: none; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-left: 1px solid var(--border);
+  margin-left: 6px;
+  padding-left: var(--space-3);
+}
+.timeline-step {
+  position: relative;
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12px;
+}
+.timeline-step::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--space-3) - 4px);
+  top: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.timeline-step.active::before { background: var(--accent); }
+.timeline-step.done::before { background: var(--success); }
+
+.token-caret::after {
+  content: "▍";
+  color: var(--accent);
+  animation: pulse 1s steps(2) infinite;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 96px;
+  padding: var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.dropzone:hover, .dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
 /* ---- text ---- */
 .t-title {
   font-size: 15px;

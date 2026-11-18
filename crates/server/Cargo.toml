@@ -11,7 +11,10 @@ aetherion-event = { path = "../event" }
 aetherion-infer = { path = "../infer" }
 aetherion-mesh = { path = "../mesh" }
 axum = "0.7"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 tower-http = { version = "0.5", features = ["cors"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "net", "time"] }

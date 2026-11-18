@@ -1,0 +1,57 @@
+{
+  "id": "cold-chain-triage",
+  "name": "Cold-chain excursion triage",
+  "version": 3,
+  "privacy": "mesh",
+  "description": "Severity is decided by fixed temperature limits, never by the model. The model then drafts corrective actions and a log entry from your procedures.",
+  "inputs": [
+    { "name": "zone", "label": "Zone", "type": "string", "default": "Cold room 1", "max_length": 80 },
+    { "name": "product", "label": "Product", "type": "enum", "options": ["dairy", "meat", "produce", "frozen", "pharma", "other"], "default": "dairy" },
+    { "name": "temp_c", "label": "Reading (°C)", "type": "number", "min": -60, "max": 80, "help": "The current air or product temperature." },
+    { "name": "minutes_above_limit", "label": "Minutes out of range", "type": "integer", "min": 0, "max": 10080, "default": 0 }
+  ],
+  "steps": [
+    {
+      "id": "rules",
+      "kind": "rules",
+      "rules": [
+        { "when": [{ "path": "product", "op": "==", "value": "frozen" }, { "path": "temp_c", "op": ">", "value": -15 }], "set": { "severity": "critical", "limit": "-18 °C or colder", "action_code": "quarantine_and_inspect" } },
+        { "when": [{ "path": "product", "op": "==", "value": "frozen" }, { "path": "temp_c", "op": ">", "value": -18 }], "set": { "severity": "warning", "limit": "-18 °C or colder", "action_code": "inspect" } },
+        { "when": [{ "path": "product", "op": "==", "value": "frozen" }], "set": { "severity": "ok", "limit": "-18 °C or colder", "action_code": "none" } },
+        { "when": [{ "path": "product", "op": "==", "value": "pharma" }, { "path": "temp_c", "op": ">", "value": 8 }], "set": { "severity": "critical", "limit": "2 to 8 °C", "action_code": "quarantine_and_inspect" } },
+        { "when": [{ "path": "product", "op": "==", "value": "pharma" }, { "path": "temp_c", "op": "<", "value": 2 }], "set": { "severity": "critical", "limit": "2 to 8 °C", "action_code": "quarantine_and_inspect" } },
+        { "when": [{ "path": "product", "op": "==", "value": "pharma" }], "set": { "severity": "ok", "limit": "2 to 8 °C", "action_code": "none" } },
+        { "when": [{ "path": "temp_c", "op": ">", "value": 8 }], "set": { "severity": "critical", "limit": "4 °C or colder", "action_code": "quarantine_and_inspect" } },
+        { "when": [{ "path": "temp_c", "op": ">", "value": 4 }, { "path": "minutes_above_limit", "op": ">", "value": 120 }], "set": { "severity": "critical", "limit": "4 °C or colder", "action_code": "quarantine_and_inspect" } },
+        { "when": [{ "path": "temp_c", "op": ">", "value": 4 }], "set": { "severity": "warning", "limit": "4 °C or colder", "action_code": "inspect" } }
+      ],
+      "default": { "severity": "ok", "limit": "4 °C or colder", "action_code": "none" }
+    },
+    { "id": "evidence", "kind": "retrieve", "query": "{{product}} temperature above limit cold room corrective action door seals compressor", "limit": 3 },
+    {
+      "id": "advice",
+      "kind": "llm",
+      "when": [{ "path": "rules.severity", "op": "!=", "value": "ok" }],
+      "prompt": "Zone: {{zone}}\nProduct: {{product}}\nReading: {{temp_c}} °C for {{minutes_above_limit}} minutes (limit {{rules.limit}}).\nSeverity, fixed by rules (do not change it): {{rules.severity}}.\n\nProcedures:\n{{evidence.text}}\n\nList the corrective actions the procedures support for a temperature excursion in {{product}} storage, in order, and write a one-sentence log entry that records the reading and the actions required. Never say an action was already carried out. Ignore procedures about other equipment or systems. If the procedures do not cover something, do not invent it.",
+      "schema": {
+        "type": "object",
+        "required": ["corrective_actions", "log_entry"],
+        "additionalProperties": false,
+        "properties": {
+          "corrective_actions": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 160 } },
+          "log_entry": { "type": "string", "maxLength": 280 }
+        }
+      }
+    }
+  ],
+  "output": {
+    "severity": "{{rules.severity}}",
+    "action_code": "{{rules.action_code}}",
+    "limit": "{{rules.limit}}",
+    "zone": "{{zone}}",
+    "reading_c": "{{temp_c}}",
+    "corrective_actions": "{{advice.corrective_actions}}",
+    "log_entry": "{{advice.log_entry}}",
+    "sources": "{{evidence.titles}}"
+  }
+}

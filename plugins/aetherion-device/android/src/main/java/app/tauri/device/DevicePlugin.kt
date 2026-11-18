@@ -13,6 +13,20 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Base64
+import android.view.HapticFeedbackConstants
+import androidx.exifinterface.media.ExifInterface
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.ByteArrayInputStream
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -26,7 +40,13 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.mlkit.genai.common.FeatureStatus
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.ImagePart
+import com.google.mlkit.genai.prompt.TextPart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +59,22 @@ import java.util.concurrent.TimeUnit
 @InvokeArg
 class GenerateArgs {
     lateinit var prompt: String
+}
+
+@InvokeArg
+class RecognizeArgs {
+    lateinit var data: String
+}
+
+@InvokeArg
+class DescribeArgs {
+    lateinit var data: String
+    var prompt: String = "Describe this image."
+}
+
+@InvokeArg
+class HapticArgs {
+    var kind: String = "tick"
 }
 
 @InvokeArg
@@ -74,6 +110,9 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
     private var advertiser: BluetoothLeAdvertiser? = null
     @Volatile
     private var bleChunks: List<ByteArray> = emptyList()
+
+    @Volatile
+    private var hotspot: WifiManager.LocalOnlyHotspotReservation? = null
 
     override fun load(webView: WebView) {
         super.load(webView)
@@ -141,6 +180,84 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: Exception) {
                 ret.put("error", e.message ?: "AICore generate failed")
             }
+            invoke.resolve(ret)
+        }
+    }
+
+    /** What this device's Gemini Nano reports about itself, not what we assume. */
+    @Command
+    fun capabilities(invoke: Invoke) {
+        scope.launch(Dispatchers.IO) {
+            val ret = JSObject()
+            try {
+                val model = Generation.getClient()
+                fun <T> ask(block: suspend () -> T): T? = try { runBlocking { block() } } catch (_: Exception) { null }
+                ask { model.getBaseModelName() }?.let { ret.put("baseModel", it) }
+                ask { model.getTokenLimit() }?.let { ret.put("tokenLimit", it) }
+                ask { model.isStructuredOutputFeatureAvailable() }?.let { ret.put("structured", it) }
+                ask { model.isSystemPromptAvailable() }?.let { ret.put("systemPrompt", it) }
+            } catch (e: Exception) {
+                ret.put("error", e.message ?: "AICore not accessible")
+            }
+            invoke.resolve(ret)
+        }
+    }
+
+    /** Ask Gemini Nano about a picture. Throws if the device's model takes no images. */
+    private fun describeBitmap(bitmap: Bitmap, prompt: String, maxTokens: Int): String {
+        val model = Generation.getClient()
+        val request = GenerateContentRequest.Builder(ImagePart(bitmap), TextPart(prompt)).apply {
+            temperature = 0f
+            seed = 42
+            maxOutputTokens = maxTokens
+        }.build()
+        val response = runBlocking { model.generateContent(request) }
+        return response.candidates.firstOrNull()?.text ?: ""
+    }
+
+    @Command
+    fun describeImage(invoke: Invoke) {
+        val args = invoke.parseArgs(DescribeArgs::class.java)
+        scope.launch(Dispatchers.IO) {
+            val ret = JSObject()
+            try {
+                val bytes = Base64.decode(args.data, Base64.DEFAULT)
+                val bitmap = decodeUpright(bytes) ?: throw IllegalArgumentException("This is not an image Android can read")
+                // Keep the longest side modest: the on-device model resizes anyway.
+                val scale = 1280f / maxOf(bitmap.width, bitmap.height)
+                val sized = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true) else bitmap
+                ret.put("text", describeBitmap(sized, args.prompt, 300))
+            } catch (e: Exception) {
+                ret.put("error", e.message ?: "image description failed")
+            }
+            invoke.resolve(ret)
+        }
+    }
+
+    /**
+     * Self-test: draw a label, ask Gemini Nano to read it, check the answer.
+     * The phone only advertises vision if this passes.
+     */
+    @Command
+    fun visionProbe(invoke: Invoke) {
+        scope.launch(Dispatchers.IO) {
+            val ret = JSObject()
+            val started = System.currentTimeMillis()
+            try {
+                val bitmap = Bitmap.createBitmap(720, 240, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 96f; isFakeBoldText = true }
+                canvas.drawText("RELAY K2  6.5", 40f, 150f, paint)
+                val answer = describeBitmap(bitmap, "Read the text in this image. Reply with only the text.", 40)
+                val seen = answer.uppercase().replace(" ", "")
+                ret.put("ok", seen.contains("K2") && seen.contains("6.5"))
+                ret.put("answer", answer.take(120))
+            } catch (e: Exception) {
+                ret.put("ok", false)
+                ret.put("error", e.message ?: "this device's model does not take images")
+            }
+            ret.put("ms", System.currentTimeMillis() - started)
             invoke.resolve(ret)
         }
     }
@@ -290,6 +407,221 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("error", e.message ?: "BLE stop failed")
         }
         invoke.resolve(ret)
+    }
+
+    // ---- text recognition (ML Kit, bundled model, fully on-device) ----------
+
+    @Command
+    fun recognizeText(invoke: Invoke) {
+        val args = invoke.parseArgs(RecognizeArgs::class.java)
+        scope.launch(Dispatchers.IO) {
+            val ret = JSObject()
+            try {
+                val bytes = Base64.decode(args.data, Base64.DEFAULT)
+                val bitmap = decodeUpright(bytes) ?: throw IllegalArgumentException("This is not an image Android can read")
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                try {
+                    val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 60, TimeUnit.SECONDS)
+                    ret.put("text", result.text)
+                } finally {
+                    recognizer.close()
+                    bitmap.recycle()
+                }
+            } catch (e: Exception) {
+                ret.put("error", e.message ?: "text recognition failed")
+            }
+            invoke.resolve(ret)
+        }
+    }
+
+    /** Decode with a size cap, then rotate by the camera's EXIF orientation. */
+    private fun decodeUpright(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 3200) sample *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        val orientation = try {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
+    }
+
+    // ---- haptics ---------------------------------------------------------
+
+    /**
+     * Routine feedback goes through the system's own haptic effects, so it
+     * follows the user's "touch feedback" setting. Alerts use a stronger
+     * waveform because they are meant to be noticed.
+     */
+    @Command
+    fun haptic(invoke: Invoke) {
+        val args = invoke.parseArgs(HapticArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val view = activity.window.decorView
+                val modern = Build.VERSION.SDK_INT >= 30
+                when (args.kind) {
+                    "selection", "tick" -> view.performHapticFeedback(
+                        if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+                    )
+                    "click" -> view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    "success" -> view.performHapticFeedback(if (modern) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK)
+                    "error" -> view.performHapticFeedback(if (modern) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
+                    "warning" -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    "alert" -> vibrate(longArrayOf(0, 40, 90, 40, 90, 80))
+                }
+            } catch (_: Exception) {
+            }
+            invoke.resolve(JSObject())
+        }
+    }
+
+    private fun vibrate(timings: LongArray) {
+        val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= 31) {
+            (activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            activity.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+    }
+
+    // ---- offline hotspot ----------------------------------------------------
+    //
+    // A local-only hotspot: a Wi-Fi network this phone creates for nearby
+    // devices, with no internet behind it. Android picks the name and a fresh
+    // password each time. Other devices join it, and the mesh runs over it
+    // exactly as over any Wi-Fi; its traffic stays sealed with pairing keys.
+
+    private fun missingHotspotPermissions(): List<String> {
+        val required = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            required += Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            required += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return required.filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    }
+
+    private fun hotspotFailure(reason: Int): String = when (reason) {
+        WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "No free Wi-Fi channel for a hotspot; try again in a moment"
+        WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED -> "Hotspots are disallowed on this phone (work profile or carrier policy)"
+        WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE -> "Keep inferN open on screen, and turn off the phone's own hotspot (tethering) if it is on"
+        else -> "The hotspot could not start (code $reason)"
+    }
+
+    private fun describeHotspot(reservation: WifiManager.LocalOnlyHotspotReservation): JSObject {
+        val ret = JSObject()
+        var ssid: String? = null
+        var passphrase: String? = null
+        var security = "wpa2"
+        if (Build.VERSION.SDK_INT >= 30) {
+            val config = reservation.softApConfiguration
+            ssid = if (Build.VERSION.SDK_INT >= 33) {
+                config.wifiSsid?.toString()?.removeSurrounding("\"")
+            } else {
+                @Suppress("DEPRECATION")
+                config.ssid
+            }
+            passphrase = config.passphrase
+            security = when (config.securityType) {
+                android.net.wifi.SoftApConfiguration.SECURITY_TYPE_OPEN -> "open"
+                android.net.wifi.SoftApConfiguration.SECURITY_TYPE_WPA3_SAE -> "wpa3"
+                android.net.wifi.SoftApConfiguration.SECURITY_TYPE_WPA3_SAE_TRANSITION -> "wpa2/wpa3"
+                else -> "wpa2"
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val config = reservation.wifiConfiguration
+            @Suppress("DEPRECATION")
+            ssid = config?.SSID
+            @Suppress("DEPRECATION")
+            passphrase = config?.preSharedKey
+        }
+        ret.put("status", "on")
+        ret.put("ssid", ssid ?: "")
+        ret.put("passphrase", passphrase ?: "")
+        ret.put("security", security)
+        return ret
+    }
+
+    @Command
+    fun hotspotStart(invoke: Invoke) {
+        val missing = missingHotspotPermissions()
+        if (missing.isNotEmpty()) {
+            activity.requestPermissions(missing.toTypedArray(), BLE_PERMISSION_REQUEST)
+            val ret = JSObject()
+            ret.put("error", "Allow Nearby Wi-Fi devices, then tap Start again")
+            invoke.resolve(ret)
+            return
+        }
+        hotspot?.let {
+            invoke.resolve(describeHotspot(it))
+            return
+        }
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun answer(ret: JSObject) {
+            if (answered.compareAndSet(false, true)) invoke.resolve(ret)
+        }
+        try {
+            val wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                    hotspot = reservation
+                    answer(describeHotspot(reservation))
+                }
+
+                override fun onStopped() {
+                    hotspot = null
+                }
+
+                override fun onFailed(reason: Int) {
+                    hotspot = null
+                    val ret = JSObject()
+                    ret.put("error", hotspotFailure(reason))
+                    answer(ret)
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        } catch (e: Exception) {
+            val ret = JSObject()
+            ret.put("error", e.message ?: "The hotspot could not start")
+            answer(ret)
+        }
+    }
+
+    @Command
+    fun hotspotStop(invoke: Invoke) {
+        try {
+            hotspot?.close()
+        } catch (_: Exception) {
+        }
+        hotspot = null
+        val ret = JSObject()
+        ret.put("status", "off")
+        invoke.resolve(ret)
+    }
+
+    @Command
+    fun hotspotStatus(invoke: Invoke) {
+        val current = hotspot
+        if (current != null) {
+            invoke.resolve(describeHotspot(current))
+        } else {
+            val ret = JSObject()
+            ret.put("status", "off")
+            invoke.resolve(ret)
+        }
     }
 
     companion object {

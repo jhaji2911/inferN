@@ -34,4 +34,14 @@ pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     fn info(&self) -> ProviderInfo;
     fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, ProviderError>;
+
+    /// Providers that support it stream answer text as it is produced. Others
+    /// return only their final response; route attempts are still reported live.
+    fn generate_stream(&self, req: &GenerateRequest, on_delta: &mut dyn FnMut(&str)) -> Result<GenerateResponse, ProviderError> {
+        let _ = on_delta;
+        self.generate(req)
+    }
+
+    /// Load whatever the provider needs so the first request is fast. Blocking.
+    fn warm(&self) {}
 }

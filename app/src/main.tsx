@@ -5,6 +5,9 @@ import { ThemeProvider } from "./design/theme";
 import "./design/tokens.css";
 import "./design/base.css";
 import "./styles.css";
+import { primeSounds } from "./lib/sound";
+
+primeSounds();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

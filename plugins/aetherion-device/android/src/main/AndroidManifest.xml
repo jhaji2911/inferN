@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- BLE pairing peripheral (Android 12+ runtime permissions) -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
@@ -15,4 +16,14 @@
     <!-- Android 17 blocks local-network traffic (mesh, mDNS) without this. It is
          in the NEARBY_DEVICES group, so a Bluetooth grant usually covers it. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!-- Offline hotspot (a local-only Wi-Fi network for nearby devices). It
+         never uses the location, so Android 13+ asks for nearby Wi-Fi only. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+
+    <!-- Watch: the camera reads a display (frames stay on the device). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>

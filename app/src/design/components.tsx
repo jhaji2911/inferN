@@ -1,5 +1,6 @@
 // Thin React wrappers over the design-system CSS classes.
 import type { ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes } from "react";
+import { haptic } from "../lib/haptics";
 
 type Tone = "neutral" | "success" | "warning" | "error" | "info";
 
@@ -74,6 +75,72 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
+/** Compact option group used for privacy, routing, and target selection. */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: { value: T; label: string; title?: string }[];
+  onChange: (value: T) => void;
+  label?: string;
+}) {
+  return (
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={value === option.value ? "active" : ""}
+          aria-pressed={value === option.value}
+          title={option.title}
+          onClick={() => {
+            if (option.value !== value) haptic("selection");
+            onChange(option.value);
+          }}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A labeled on/off control. Reasoning is off unless the operator asks for it. */
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button type="button" className="switch-row" role="switch" aria-checked={checked} disabled={disabled}
+      onClick={() => {
+        haptic("selection");
+        onChange(!checked);
+      }}>
+      <span className="grow">
+        <span className="t-body">{label}</span>
+        {description && <span className="t-small t-muted switch-description">{description}</span>}
+      </span>
+      <span className={`switch-track ${checked ? "on" : ""}`} aria-hidden="true"><span /></span>
+    </button>
+  );
+}
+
+export function Callout({ children, tone = "info" }: { children: ReactNode; tone?: Tone }) {
+  return <div className={`callout callout-${tone}`}>{children}</div>;
+}
+
 export function Stat({
   label,
   value,
@@ -104,8 +171,8 @@ export function Spinner() {
   return <span className="spinner" />;
 }
 
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className="input" {...props} />;
+export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input className={`input ${className}`} {...props} />;
 }
 
 export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {

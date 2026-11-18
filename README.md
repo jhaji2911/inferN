@@ -308,22 +308,60 @@ cargo run -p aetherion-demo
 
 The deterministic stub stands in for a real local model so the pipeline is testable before any model download; a real model implements the same `Inference` trait later.
 
-### Desktop/mobile Console
+### Desktop/mobile console
 
-`app/` is the shared React + TypeScript interface wrapped by Tauri 2 for desktop and Android. It includes the Overview dashboard, an OpenCode-backed inference panel, a locally persisted procedure library with TF-IDF retrieval, and light/dark themes. The cell's `POST /inference` route invokes the installed OpenCode CLI using the `aetherion-inference` agent (tools denied); only matching procedure excerpts and the operator's question are passed to it. The endpoint is loopback-only in this beta. Android development uses `adb reverse tcp:8080 tcp:8080` so the phone reaches the laptop cell over USB.
+`app/` is one React + TypeScript interface wrapped by Tauri 2 for desktop and Android. Both clients share the same controls: live mesh status, BLE or code pairing, streaming inference with a live route trace, and a source library that replicates between paired devices.
+
+Run everything from the desktop app: the **Server** switch in the header starts the cell (port 8080), its mesh node (port 7777, mDNS) and, if Ollama is installed but not running, Ollama, all inside the app. Switching off, or quitting the app, stops all of them, including only an Ollama the app started itself. The same sheet has "Start when Aetherion opens", the data folder (default `~/Library/Application Support/com.eentropy.aetherion/cell`) and the port. The Apple Vision OCR helper is built into the app bundle. Nothing is downloaded.
+
+For a terminal or headless setup, the script does the same:
 
 ```bash
-# desktop
-cargo run -p aetherion-server
-cd app && npm run tauri dev
-
-# Android (requires Android SDK/NDK, rustup Android target, Java 17, connected device)
-cd app && npm run tauri android init
-adb reverse tcp:8080 tcp:8080
-npm run tauri android dev
+./scripts/start-desktop.sh
 ```
 
-The beta's procedure retrieval is local lexical TF-IDF, not a neural embedding model. OpenCode supplies the answer generation; the retrieval library stays on the device.
+It builds what is missing (or use `--no-build`), starts Ollama if installed (or `--no-ollama`), ensures the model exists (`--model qwen3:4b-instruct` by default, `--no-pull` to skip downloads), starts the cell, and opens `Aetherion.app`. It also detects the OpenCode CLI and any paired phone; the cell advertises all available providers. `scripts/start-desktop.sh --help` lists the options.
+
+Answers are direct by default. The default model is `qwen3:4b-instruct`; plain `qwen3:4b` is a thinking-only build that ignores `think: false`, so avoid it for interactive use. Requests carry `reasoning: false` unless the Ask screen's "Reasoning" switch is on. The cell also supports a streaming endpoint:
+
+```bash
+curl -sN -X POST http://127.0.0.1:8080/mesh/infer/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Summarise the cold-chain rule.","privacy":"device","strategy":"local_first","reasoning":false}'
+```
+
+The stream reports the retrieved passages, candidate counts, route attempts, and Ollama tokens as they arrive, then a final outcome. `GET /mesh/events` streams topology and library changes.
+
+The source library is replicated, not hosted: every node (the cell and each phone) keeps a full copy and paired devices sync over the sealed channel, so the phone needs no route to the cell's HTTP port. Add files (PDF, Office, OpenDocument, EPUB, RTF, HTML, any text), web pages, or notes from either app, or with curl:
+
+```bash
+curl -F file=@manual.pdf -F file=@notes.md http://127.0.0.1:8080/knowledge/upload
+curl -X POST http://127.0.0.1:8080/knowledge/url -H 'Content-Type: application/json' -d '{"url":"https://example.com/manual.html"}'
+```
+
+The phone needs Android 17's Nearby devices permission for local-network sockets. See `MESH.md` for the replication protocol.
+
+Scans and photos are read on-device, and no model is downloaded for it: on a Mac with the Apple Vision helper that `scripts/start-desktop.sh` builds, on a phone with the text recogniser bundled in the app, and a device with neither sends images to a paired one that has an engine. Photos are described by the phone's own Gemini Nano once it passes a self-test (it must read a drawn label correctly), or by a vision model you already have in Ollama. The Library screen installs a starter pack of operations reference documents and can have the local model analyse every source into a topic map and glossary.
+
+**Workflows** turn fixed inputs into fixed outputs. Rules decide, the model only writes text inside a JSON schema, and a repeated question replays the recorded answer:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/mesh/workflows/cold-chain-triage/run \
+  -H 'Content-Type: application/json' \
+  -d '{"inputs":{"zone":"Cold room 2","product":"dairy","temp_c":6.5,"minutes_above_limit":35}}'
+```
+
+The Devices screen is a radar: tap a nearby device, it shows a code on its own screen, type the code and the two share models and the library. Phones can also be found over Bluetooth with no typing.
+
+For manual development:
+
+```bash
+cargo run -p aetherion-server
+cd app && npm run dev          # browser console
+cd app && npm run tauri dev    # desktop console
+```
+
+The retriever is lexical BM25 over short passages, not a neural embedding model, so it behaves identically on the cell and on the phone.
 
 ## Reusable references
 

@@ -31,17 +31,6 @@ export interface Decision {
   model: string;
 }
 
-export interface InferenceContext {
-  title: string;
-  body: string;
-  score: number;
-}
-
-export interface InferenceResponse {
-  provider: "opencode";
-  text: string;
-}
-
 const DEFAULT_URL =
   (import.meta.env?.VITE_CELL_URL as string | undefined) ?? "http://localhost:8080";
 
@@ -62,17 +51,6 @@ export class CellClient {
 
   health(): Promise<{ status: string }> {
     return this.json("/health");
-  }
-
-  inferenceHealth(): Promise<{ provider: string; available: boolean; program?: string }> {
-    return this.json("/inference/health");
-  }
-
-  infer(prompt: string, context: InferenceContext[] = []): Promise<InferenceResponse> {
-    return this.json("/inference", {
-      method: "POST",
-      body: JSON.stringify({ prompt, context }),
-    });
   }
 
   devices(): Promise<Device[]> {

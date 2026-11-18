@@ -4,8 +4,18 @@
 <dict>
   <!-- CoreBluetooth refuses to scan without a usage description. -->
   <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>Aetherion uses Bluetooth to find a nearby phone and pair with it, so there is no code to type.</string>
+  <string>inferN uses Bluetooth to find a nearby phone and pair with it, so there is no code to type.</string>
   <key>NSBluetoothPeripheralUsageDescription</key>
-  <string>Aetherion uses Bluetooth to pair with nearby devices.</string>
+  <string>inferN uses Bluetooth to pair with nearby devices.</string>
+  <!-- The embedded server listens on the local network, finds peers over
+       mDNS and connects to them; macOS asks before allowing either. -->
+  <key>NSCameraUsageDescription</key>
+  <string>inferN reads a temperature display through the camera to watch it. Frames are read on this Mac and never uploaded.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>inferN runs a server on your local network so your phone and other devices can share models and documents with this Mac.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_aetherion._tcp</string>
+  </array>
 </dict>
 </plist>
