@@ -186,3 +186,38 @@ mod tests {
         assert_eq!(assemble(chunks).unwrap(), bytes);
     }
 }
+
+/// Listen for Bluetooth advertisements for `window`, without connecting to
+/// anything, and return what each device broadcast: name, signal, service and
+/// manufacturer data (hex). Thermometers put their readings there.
+pub async fn scan_adverts(window: Duration) -> Result<Vec<Value>, String> {
+    let manager = Manager::new().await.map_err(|e| format!("Bluetooth is unavailable ({e})"))?;
+    let central = manager
+        .adapters()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .ok_or("No Bluetooth adapter found on this machine")?;
+    central.start_scan(ScanFilter::default()).await.map_err(|e| format!("Could not start a Bluetooth scan ({e})"))?;
+    tokio::time::sleep(window).await;
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut out = Vec::new();
+    for peripheral in central.peripherals().await.unwrap_or_default() {
+        let Ok(Some(props)) = peripheral.properties().await else { continue };
+        if props.service_data.is_empty() && props.manufacturer_data.is_empty() {
+            continue;
+        }
+        let service_data: serde_json::Map<String, Value> = props.service_data.iter().map(|(uuid, data)| (uuid.to_string(), Value::String(hex(data)))).collect();
+        let manufacturer_data: serde_json::Map<String, Value> = props.manufacturer_data.iter().map(|(id, data)| (id.to_string(), Value::String(hex(data)))).collect();
+        out.push(serde_json::json!({
+            "id": peripheral.id().to_string(),
+            "name": props.local_name,
+            "rssi": props.rssi,
+            "service_data": service_data,
+            "manufacturer_data": manufacturer_data,
+        }));
+    }
+    let _ = central.stop_scan().await;
+    Ok(out)
+}

@@ -77,6 +77,35 @@ where
     Ok(Json(json!({ "assessment": assessment })))
 }
 
+/// Bluetooth thermometers heard recently. Asking keeps scanners scanning for a minute.
+async fn sensors<S>(State(state): State<S>) -> Json<Value>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let now = now_ms();
+    let list: Vec<Value> = Arc::<Node>::from_ref(&state)
+        .watches()
+        .nearby_sensors(now)
+        .into_iter()
+        .map(|(reading, at)| json!({ "reading": reading, "seen_s_ago": now.saturating_sub(at) / 1000 }))
+        .collect();
+    Json(json!({ "sensors": list }))
+}
+
+#[derive(Deserialize)]
+struct AdvertsRequest {
+    adverts: Vec<crate::sensors::Advert>,
+}
+
+/// Raw advertisements from a scanner (a desktop, a phone, or a gateway).
+async fn adverts<S>(State(state): State<S>, Json(req): Json<AdvertsRequest>) -> Json<Value>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let decoded = Arc::<Node>::from_ref(&state).ingest_adverts(req.adverts).await;
+    Json(json!({ "decoded": decoded }))
+}
+
 async fn alerts<S>(State(state): State<S>) -> Json<Value>
 where
     Arc<Node>: FromRef<S>,
@@ -100,6 +129,8 @@ where
     Router::new()
         .route("/", get(list::<S>).post(put::<S>))
         .route("/alerts", get(alerts::<S>))
+        .route("/sensors", get(sensors::<S>))
+        .route("/sensors/adverts", post(adverts::<S>))
         .route("/alerts/:id/ack", post(ack::<S>))
         .route("/:id", delete(remove::<S>))
         .route("/:id/reading", post(reading::<S>))

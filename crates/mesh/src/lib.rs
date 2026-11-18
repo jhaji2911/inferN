@@ -21,6 +21,7 @@ pub mod providers;
 pub mod router;
 pub mod seed;
 pub mod seal;
+pub mod sensors;
 pub mod trust;
 pub mod util;
 pub mod vision;

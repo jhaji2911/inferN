@@ -11,7 +11,7 @@ const REMIND_EVERY_MS: u64 = 5 * 60_000;
 /// After someone acknowledges, the same watch raises no new alert for this long.
 const ACK_HOLDS_MS: u64 = 30 * 60_000;
 
-const JUDGE_SYSTEM: &str = "You watch a temperature-controlled store for a care team. You get the limits and the latest readings, newest last. Decide if it needs a person now. Answer only with the JSON asked for. status: ok (normal, or a blip that is already recovering), watch (keep an eye on it), alert (a person must act now). confidence: 0 to 1. reason: one short sentence a busy nurse understands.";
+const JUDGE_SYSTEM: &str = "You watch one measurement for a team: a fridge's temperature, a room's light, a machine's vibration, and so on. You get the limits and the latest readings, newest last. Decide if it needs a person now. Answer only with the JSON asked for. status: ok (normal, or a blip that is already recovering), watch (keep an eye on it), alert (a person must act now). confidence: 0 to 1. reason: one short sentence a busy person understands.";
 
 const READ_PROMPT: &str = "This is a photo of a thermometer or temperature display. What temperature does it show? Reply with only the number and unit, for example 4.2 °C. If you cannot read it, reply unreadable.";
 
@@ -84,15 +84,81 @@ impl Node {
 
     /// Level 0 from a value a sensor, plugin or person sent, then the ladder.
     pub async fn watch_value(self: &Arc<Self>, id: &str, value: f64, confidence: f32, source: &str) -> Result<Assessment, String> {
-        let watch = self.watches.get(id).ok_or("There is no watch with that id.")?;
         if !value.is_finite() {
             return Err("The reading must be a number.".into());
         }
+        self.watch_reading(id, Some(value), confidence, source, None).await
+    }
+
+    /// Level 0 from any source; `value` None is a failed read (the reason in `raw`).
+    pub async fn watch_reading(self: &Arc<Self>, id: &str, value: Option<f64>, confidence: f32, source: &str, raw: Option<String>) -> Result<Assessment, String> {
+        let watch = self.watches.get(id).ok_or("There is no watch with that id.")?;
         let started = Instant::now();
         let source = if source.trim().is_empty() { "manual" } else { source.trim() };
-        let reading = Reading { ts: now_ms(), value: Some(value), confidence: confidence.clamp(0.0, 1.0), source: source.into(), raw: None };
-        let sense = step(0, "Sense", "ok", format!("{value} °C from {source}"), None, started);
+        let sense = match value {
+            Some(v) => step(0, "Sense", "ok", format!("{} from {source}", watch.show(v)), None, started),
+            None => step(0, "Sense", "unreadable", format!("{source}: {}", raw.as_deref().unwrap_or("no value")), None, started),
+        };
+        let reading = Reading { ts: now_ms(), value, confidence: if value.is_some() { confidence.clamp(0.0, 1.0) } else { 0.0 }, source: source.into(), raw };
         self.run_ladder(watch, reading, sense).await
+    }
+
+    /// Bluetooth advertisements from whichever device scanned. Decodes the
+    /// known thermometer formats, remembers who was heard, and feeds each
+    /// watch bound to a sensor at most once per its interval. Returns how
+    /// many adverts carried a reading.
+    pub async fn ingest_adverts(self: &Arc<Self>, adverts: Vec<crate::sensors::Advert>) -> usize {
+        let now = now_ms();
+        let decoded: Vec<_> = adverts.iter().filter_map(crate::sensors::decode).collect();
+        for reading in &decoded {
+            self.watches.saw_sensor(reading.clone(), now);
+        }
+        for view in self.watches.list() {
+            let watch = view.watch;
+            let watch::Source::Ble { sensor, label } = &watch.source else { continue };
+            if !watch.enabled {
+                continue;
+            }
+            // By id first. Phones (and some sensors) change their Bluetooth
+            // address when they restart broadcasting, so fall back to the name.
+            let by_name = |r: &&crate::sensors::SensorReading| label.as_deref().map(str::trim).filter(|l| !l.is_empty()).is_some_and(|l| r.name.as_deref().map(str::trim) == Some(l));
+            let Some(reading) = decoded.iter().find(|r| &r.id == sensor).or_else(|| decoded.iter().find(by_name)) else { continue };
+            let due = self.watches.last_reading_at(&watch.id).map_or(true, |at| now.saturating_sub(at) + 500 >= watch.interval_s as u64 * 1000);
+            if !due {
+                continue;
+            }
+            let label = reading.name.clone().unwrap_or_else(|| reading.id.chars().take(8).collect());
+            let source = format!("bluetooth · {label} ({})", reading.format);
+            let _ = self.watch_reading(&watch.id, Some(reading.temperature_c), 0.98, &source, None).await;
+        }
+        decoded.len()
+    }
+
+    /// Read a network sensor once. Blocking.
+    fn poll_http(url: &str, path: &str, token: Option<&str>) -> Result<f64, String> {
+        let mut request = agent(Duration::from_secs(5)).get(url);
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        let body = request.call().map_err(http_err)?.into_string().map_err(|e| e.to_string())?;
+        match serde_json::from_str::<Value>(&body) {
+            Ok(json) => {
+                let mut at = &json;
+                for part in path.split('.').filter(|p| !p.is_empty()) {
+                    at = match part.parse::<usize>() {
+                        Ok(index) if at.is_array() => &at[index],
+                        _ => &at[part],
+                    };
+                }
+                match at {
+                    Value::Number(n) => n.as_f64().ok_or_else(|| "not a number".to_string()),
+                    Value::String(text) => watch::parse_reading(text).map(|(v, _)| v).or_else(|| text.trim().parse().ok()).ok_or_else(|| format!("“{text}” is not a temperature")),
+                    Value::Null => Err(format!("nothing at “{path}”")),
+                    other => Err(format!("“{}” is not a number", other.to_string().chars().take(40).collect::<String>())),
+                }
+            }
+            Err(_) => watch::parse_reading(&body).map(|(v, _)| v).ok_or_else(|| "no number in the reply".into()),
+        }
     }
 
     async fn run_ladder(self: &Arc<Self>, watch: Watch, reading: Reading, sense: Step) -> Result<Assessment, String> {
@@ -147,7 +213,7 @@ impl Node {
         if let Some(mut alert) = self.watches.open_alert(&watch.id) {
             let now = now_ms();
             if let Some(value) = latest {
-                alert.detail = format!("Now {value} °C. {}", rules.reasons.join("; "));
+                alert.detail = format!("Now {}. {}", watch.show(value), rules.reasons.join("; "));
             }
             let remind = now.saturating_sub(alert.updated_at.max(alert.created_at)) >= REMIND_EVERY_MS;
             steps.push(step(2, "Local model", "skip", "An alert is already open and waiting for someone", None, Instant::now()));
@@ -177,7 +243,7 @@ impl Node {
             .rev()
             .take(12)
             .map(|r| match r.value {
-                Some(v) => format!("{:.0} min ago: {v} °C", (now_ms().saturating_sub(r.ts)) as f64 / 60_000.0),
+                Some(v) => format!("{:.0} min ago: {}", (now_ms().saturating_sub(r.ts)) as f64 / 60_000.0, watch.show(v)),
                 None => format!("{:.0} min ago: unreadable", (now_ms().saturating_sub(r.ts)) as f64 / 60_000.0),
             })
             .collect::<Vec<_>>()
@@ -186,19 +252,19 @@ impl Node {
             .collect();
         // Small models misread a series, so state the facts the rules worked out.
         let position = match latest {
-            Some(v) if watch.max.is_some_and(|hi| v > hi) || watch.min.is_some_and(|lo| v < lo) => format!("{v} °C, OUTSIDE the safe range"),
-            Some(v) => format!("{v} °C, inside the safe range"),
+            Some(v) if watch.max.is_some_and(|hi| v > hi) || watch.min.is_some_and(|lo| v < lo) => format!("{}, OUTSIDE the safe range", watch.show(v)),
+            Some(v) => format!("{}, inside the safe range", watch.show(v)),
             None => "unreadable".to_string(),
         };
         let direction = match rules.trend_per_hour {
-            Some(t) if t > 0.5 => format!("rising {t:.1} °C per hour"),
-            Some(t) if t < -0.5 => format!("falling {:.1} °C per hour", -t),
+            Some(t) if t > 0.5 => format!("rising {t:.1} {} per hour", watch.unit()),
+            Some(t) if t < -0.5 => format!("falling {:.1} {} per hour", -t, watch.unit()),
             Some(_) => "steady".to_string(),
             None => "not enough readings to tell".to_string(),
         };
         let prompt = format!(
-            "Watch: {} in {}. Product: {}. Safe range: {}. It counts as a breach after {} minutes outside it.\nLatest reading: {position}.\nTrend: {direction}.\nMinutes outside the range so far: {}.\nRules found: {}.\nReadings, oldest first, newest last:\n{}",
-            watch.name, watch.zone, watch.product, watch.limits(), watch.sustain_minutes, rules.minutes_out_of_range, rules.reasons.join("; "), recent.join("\n")
+            "Watch: {} in {}. Measures: {}. Safe range: {}. It counts as a breach after {} minutes outside it.\nLatest reading: {position}.\nTrend: {direction}.\nMinutes outside the range so far: {}.\nRules found: {}.\nReadings, oldest first, newest last:\n{}",
+            watch.name, watch.zone, if watch.is_temperature() { format!("temperature of {}", watch.product) } else { watch.kind.clone() }, watch.limits(), watch.sustain_minutes, rules.minutes_out_of_range, rules.reasons.join("; "), recent.join("\n")
         );
         let request: Result<InferRequest, _> = serde_json::from_value(json!({
             "prompt": prompt,
@@ -247,7 +313,9 @@ impl Node {
         let mut severity = if latest.is_none() { "warning".to_string() } else { "critical".to_string() };
         let mut actions: Vec<String> = Vec::new();
         let mut escalation_note = String::new();
-        match (&watch.workflow, latest) {
+        // The cold-chain workflow is about temperatures; other kinds alert on their own.
+        let workflow = watch.workflow.as_ref().filter(|_| watch.is_temperature());
+        match (workflow, latest) {
             (Some(workflow_id), Some(value)) => {
                 let inputs = json!({
                     "zone": watch.zone.chars().take(80).collect::<String>(),
@@ -282,7 +350,7 @@ impl Node {
         // Level 4: people.
         let now = now_ms();
         let title = match latest {
-            Some(value) if rules.verdict == "breach" || model_alarmed => format!("{}: {value} °C", watch.name),
+            Some(value) if rules.verdict == "breach" || model_alarmed => format!("{}: {}", watch.name, watch.show(value)),
             _ => format!("{}: display unreadable", watch.name),
         };
         let mut detail = rules.reasons.join("; ");
@@ -364,9 +432,38 @@ impl Node {
         Reply::Pong
     }
 
-    /// From the refresh loop: a feed that has stopped is itself an alert.
-    pub(super) fn check_watches(self: &Arc<Self>) {
+    /// From the refresh loop: read network sensors that are due, and raise an
+    /// alert for any feed that has stopped.
+    pub fn check_watches(self: &Arc<Self>) {
         let now = now_ms();
+        let handle = tokio::runtime::Handle::try_current().ok();
+        for view in self.watches.list() {
+            let watch = view.watch;
+            let watch::Source::Http { url, path, .. } = &watch.source else { continue };
+            let due = self.watches.last_reading_at(&watch.id).map_or(true, |at| now.saturating_sub(at) + 1000 >= watch.interval_s as u64 * 1000);
+            if !watch.enabled || !due {
+                continue;
+            }
+            // The stored token, not the masked copy the list hands out.
+            let token = match self.watches.get(&watch.id).map(|w| w.source) {
+                Some(watch::Source::Http { token, .. }) => token,
+                _ => None,
+            };
+            let Some(handle) = &handle else { continue };
+            if !self.watches.begin_poll(&watch.id) {
+                continue;
+            }
+            let (node, id, url, path) = (self.clone(), watch.id.clone(), url.clone(), path.clone());
+            let host = url.split('/').nth(2).unwrap_or(&url).to_string();
+            handle.spawn(async move {
+                let result = tokio::task::spawn_blocking(move || Self::poll_http(&url, &path, token.as_deref())).await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = match result {
+                    Ok(value) => node.watch_reading(&id, Some(value), 0.99, &format!("network · {host}"), None).await,
+                    Err(reason) => node.watch_reading(&id, None, 0.0, &format!("network · {host}"), Some(reason)).await,
+                };
+                node.watches.end_poll(&id);
+            });
+        }
         for view in self.watches.list() {
             let watch = view.watch;
             let last = self.watches.last_reading_at(&watch.id);
