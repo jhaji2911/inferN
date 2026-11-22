@@ -304,7 +304,7 @@ The proof is implemented as a Rust workspace:
 | `crates/demo` | Replays an anomaly through the loop and prints the audit trail |
 
 ```bash
-cargo test --workspace   # 84 tests: signing, policy gate, mesh pairing and sync, workflows, watches, confidence
+cargo test --workspace   # 105 tests: signing, policy gate, mesh pairing and sync, workflows, watches, equipment, confidence
 cargo run -p aetherion-demo
 ```
 
@@ -312,7 +312,7 @@ The deterministic stub stands in for a real local model so the pipeline is testa
 
 ### Desktop/mobile console
 
-`app/` is one React + TypeScript interface wrapped by Tauri 2 for desktop and Android. Both clients share the same features, laid out for the device: the desktop is a control room (wide grids, devices beside their controls), the phone shows less at once (lists that open into detail, a full-screen camera, a five-slot tab bar with Flows and Overview under More). Features: live mesh status, BLE or code pairing, streaming answers with a live route trace and a confidence score, a source library that replicates between paired devices, workflows, and watches. Short synthesised sounds mark connections, model switches, the server switch and alarms (Overview → Sounds).
+`app/` is one React + TypeScript interface wrapped by Tauri 2 for desktop and Android. Both clients share the same features, laid out for the device: the desktop is a control room (wide grids, devices beside their controls), the phone shows less at once (lists that open into detail, a full-screen camera, a five-slot tab bar with Flows and Overview under More). Features: live mesh status, BLE or code pairing, streaming answers with a live route trace and a confidence score, a source library that replicates between paired devices, workflows, watches, and equipment with per-control permissions. Short synthesised sounds mark connections, model switches, the server switch and alarms (Overview → Sounds).
 
 Run everything from the desktop app: the **Server** switch in the header (inferN's desktop app) starts the cell (port 8080), its mesh node (port 7777, mDNS) and, if Ollama is installed but not running, Ollama, all inside the app. Switching off, or quitting the app, stops all of them, including only an Ollama the app started itself. The same sheet has "Start when inferN opens", the data folder (default `~/Library/Application Support/com.eentropy.aetherion/cell`) and the port. The Apple Vision OCR helper is built into the app bundle. Nothing is downloaded.
 
@@ -356,6 +356,8 @@ curl -s -X POST http://127.0.0.1:8080/mesh/workflows/cold-chain-triage/run \
 Every answer carries a **confidence** score: how well the best source matches the question, how much of the answer is actually found in the sources, and how many documents agree. It measures grounding, not truth. Citations that name no real source are removed.
 
 **Watches** keep an eye on something, such as a fridge display seen through a phone camera, or values a sensor posts to `/mesh/watches/:id/reading`, and call a person only when it matters. Each reading climbs a ladder and stops at the first level that is sure: the display is read on the device; rules check limits, trends and unreadable frames (normal readings stop here, at no cost); the small model on the device judges; a stronger device runs the matching workflow against the procedures; and an alert with sound and haptics reaches every paired device until someone taps "I'm on it". Every device sees every watch, labelled with the device watching it. Details in `MESH.md`.
+
+**Equipment** onboards what a node can sense and act on, from a built-in module (a simulated robot vacuum and room circuits) or a driver's JSON manifest. Attributes are the variables a device reports, fed by its driver, read from a local URL, or simulated; controls are what it accepts, and each is allowed, asks a person to approve, or is blocked. Any numeric attribute can feed a watch, every command is audited, and paired nodes see what each device can sense and do, but not its addresses or tokens. Details in `MESH.md`.
 
 With no router at all, a phone can start an **offline hotspot** (Devices → Start offline hotspot); a Mac reads its name and password over Bluetooth and joins with one tap. Mesh traffic over it stays sealed with the pairing keys.
 

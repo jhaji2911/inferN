@@ -88,6 +88,8 @@ pub struct Watch {
     pub enabled: bool,
     pub created_at: u64,
     pub source: Source,
+    /// The document sentence the limits were taken from, if any.
+    pub basis: Option<crate::limits::Basis>,
 }
 
 impl Default for Watch {
@@ -106,6 +108,7 @@ impl Default for Watch {
             enabled: true,
             created_at: 0,
             source: Source::Camera,
+            basis: None,
         }
     }
 }
@@ -117,7 +120,8 @@ pub fn unit_for(kind: &str) -> &'static str {
         "light" => "lux",
         "pressure" => "hPa",
         "vibration" => "m/s²",
-        "humidity" => "%",
+        "humidity" | "battery" | "level" => "%",
+        "power" => "W",
         _ => "",
     }
 }
@@ -242,6 +246,9 @@ pub struct Alert {
     pub acked_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_at: Option<u64>,
+    /// The document sentence the breached limit came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<crate::limits::Basis>,
 }
 
 impl Alert {
@@ -866,7 +873,7 @@ mod tests {
         let store = WatchStore::open(dir.join("w.json"));
         let alert = |id: &str, kind: &str, title: &str| Alert {
             id: id.into(), watch_id: "w".into(), watch_name: "Fridge".into(), zone: String::new(), origin_node: String::new(), origin_name: String::new(),
-            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None,
+            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None, basis: None,
         };
         store.upsert_alert(alert("s", "stale", "Fridge: no readings"));
         store.upsert_alert(alert("old", "", "Fridge: no readings"));

@@ -109,6 +109,9 @@ pub struct Capabilities {
     /// What this node is watching, so every device can show it.
     #[serde(default)]
     pub watches: Vec<crate::watch::WatchSummary>,
+    /// The equipment this node can sense and act on, without its feeds or targets.
+    #[serde(default)]
+    pub devices: Vec<crate::device::DeviceSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

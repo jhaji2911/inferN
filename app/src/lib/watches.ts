@@ -4,6 +4,21 @@ import { MESH_URL } from "./mesh";
 
 export type WatchStatus = "normal" | "watching" | "alert" | "unknown";
 
+/** Where readings come from. Tokens come back masked. */
+export type WatchSource =
+  | { kind: "camera" }
+  | { kind: "push" }
+  | { kind: "http"; url: string; path: string; token?: string | null }
+  | { kind: "phone"; sensor: string }
+  | { kind: "ble"; sensor: string; label?: string | null };
+
+/** The document sentence a watch's limits were taken from. */
+export interface Basis {
+  source_id: string;
+  source_title: string;
+  quote: string;
+}
+
 export interface Watch {
   id: string;
   name: string;
@@ -17,6 +32,8 @@ export interface Watch {
   workflow: string | null;
   enabled: boolean;
   created_at: number;
+  source?: WatchSource;
+  basis?: Basis | null;
 }
 
 export interface Reading {
@@ -81,6 +98,7 @@ export interface WatchAlert {
   updated_at: number;
   acked_by?: string;
   acked_at?: number;
+  basis?: Basis;
 }
 
 async function send<T>(path: string, init?: RequestInit): Promise<T> {
@@ -95,8 +113,8 @@ const jsonBody = (body: unknown): RequestInit => ({ method: "POST", headers: { "
 export const watches = {
   list: () => send<{ watches: WatchView[]; alerts: WatchAlert[] }>(""),
   save: (watch: Partial<Watch>) => {
-    const { id, name, zone, kind, product, min, max, sustain_minutes, interval_s, workflow, enabled } = watch;
-    return send<Watch>("", jsonBody({ id, name, zone, kind, product, min, max, sustain_minutes, interval_s, workflow, enabled }));
+    const { id, name, zone, kind, product, min, max, sustain_minutes, interval_s, workflow, enabled, source, basis } = watch;
+    return send<Watch>("", jsonBody({ id, name, zone, kind, product, min, max, sustain_minutes, interval_s, workflow, enabled, source, basis }));
   },
   remove: (id: string) => send<{ removed: boolean }>(`/${encodeURIComponent(id)}`, { method: "DELETE" }),
   reading: (id: string, value: number, source = "manual") => send<{ assessment: Assessment }>(`/${encodeURIComponent(id)}/reading`, jsonBody({ value, source })),

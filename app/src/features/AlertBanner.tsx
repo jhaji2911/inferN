@@ -57,7 +57,10 @@ export function AlertBanner({ onOpen }: { onOpen: () => void }) {
           <Badge tone={alert.severity === "critical" ? "error" : "warning"}>{alert.severity}</Badge>
           {open.length > 1 && <span className="t-small">+{open.length - 1} more</span>}
         </div>
-        <div className="t-small alarm-detail">{alert.zone ? `${alert.zone} · ` : ""}{alert.detail}</div>
+        <div className="t-small alarm-detail">{alert.zone ? `${alert.zone} · ` : ""}{alert.basis ? alert.detail.split(`${alert.basis.source_title} says:`)[0].trim() : alert.detail}</div>
+        {alert.basis && (
+          <div className="t-small alarm-basis"><strong>{alert.basis.source_title} says:</strong> “{alert.basis.quote}”</div>
+        )}
         {alert.actions[0] && <div className="t-small"><strong>Do now:</strong> {alert.actions[0]}</div>}
         <div className="t-small t-faint">From {alert.origin_name}</div>
       </div>

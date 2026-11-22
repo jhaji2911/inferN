@@ -100,6 +100,41 @@ async fn two_nodes_pair_and_share_inference() {
     assert!(err.message.contains("No eligible provider"), "got: {}", err.message);
 }
 
+/// The phone has its own small model; choosing the laptop or the laptop's model
+/// must reach the laptop and never be answered by the phone instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_can_reach_the_laptops_model() {
+    let nano: Arc<dyn Provider> = Arc::new(echo_provider("nano", Locality::OnDevice, 1));
+    let ollama: Arc<dyn Provider> = Arc::new(echo_provider("ollama", Locality::OnDevice, 2));
+    let laptop = node("laptop", vec![ollama]).await;
+    let phone = node("phone", vec![nano]).await;
+
+    let code = laptop.open_pairing().code;
+    phone.pair_blocking(&[format!("127.0.0.1:{}", laptop.port())], &code).expect("pair");
+    phone.refresh_now().await;
+
+    let mut by_node = request(Privacy::Mesh);
+    by_node.strategy = Strategy::Specific(laptop.id().to_string());
+    let outcome = phone.infer(by_node).await.expect("run on the laptop");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    // The same choice as the app's chat screen sends it.
+    let from_ui: InferRequest = serde_json::from_value(serde_json::json!({
+        "prompt": "hello", "privacy": "mesh", "strategy": { "specific": laptop.id() },
+    }))
+    .expect("parse");
+    let outcome = phone.infer(from_ui).await.expect("run on the laptop from the UI");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    let mut by_model = request(Privacy::Mesh);
+    by_model.model = Some("ollama-model".into());
+    let outcome = phone.infer(by_model).await.expect("the laptop's model");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    let outcome = phone.infer(request(Privacy::Mesh)).await.expect("automatic");
+    assert_eq!(outcome.served_by.provider_id, "nano", "automatic stays local first");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn wrong_code_cannot_pair() {
     let nano: Arc<dyn Provider> = Arc::new(echo_provider("nano", Locality::OnDevice, 1));

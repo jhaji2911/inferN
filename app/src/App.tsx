@@ -8,18 +8,21 @@ import { MeshPanel } from "./features/MeshPanel";
 import { FlowsPanel } from "./features/FlowsPanel";
 import { PairRequestBanner } from "./features/PairRequestBanner";
 import { WatchPanel } from "./features/WatchPanel";
+import { EquipmentPanel } from "./features/EquipmentPanel";
 import { AlertBanner } from "./features/AlertBanner";
 import { MeshProvider, useMesh } from "./lib/useMesh";
 import { haptic } from "./lib/haptics";
 import { ServerProvider } from "./lib/server";
 import { ServerControl } from "./features/ServerControl";
 import { Sheet } from "./design/Sheet";
+import type { Watch } from "./lib/watches";
 
-type View = "inference" | "watch" | "knowledge" | "flows" | "mesh" | "overview";
+type View = "inference" | "watch" | "equipment" | "knowledge" | "flows" | "mesh" | "overview";
 
 const NAV: { id: View; label: string; icon: string }[] = [
   { id: "inference", label: "Ask", icon: "chat" },
   { id: "watch", label: "Watch", icon: "eye" },
+  { id: "equipment", label: "Equipment", icon: "bolt" },
   { id: "knowledge", label: "Library", icon: "library" },
   { id: "flows", label: "Flows", icon: "flow" },
   { id: "mesh", label: "Devices", icon: "mesh" },
@@ -29,6 +32,7 @@ const NAV: { id: View; label: string; icon: string }[] = [
 /** On a phone the bar holds four sections; the rest sit under More. */
 const PRIMARY: View[] = ["inference", "watch", "knowledge", "mesh"];
 const MORE: { id: View; detail: string }[] = [
+  { id: "equipment", detail: "Devices this node can sense and act on, and who may use them" },
   { id: "flows", detail: "Workflows with fixed inputs and checked outputs" },
   { id: "overview", detail: "Model checks, this cell and the audit trail" },
 ];
@@ -117,6 +121,7 @@ function Shell() {
   const { theme, toggle } = useTheme();
   // Set when a device's sheet says "Ask on this device"; the chat picks it up.
   const [askTarget, setAskTarget] = useState<string | null>(null);
+  const [watchDraft, setWatchDraft] = useState<Partial<Watch> | null>(null);
 
   return (
     <div className="app">
@@ -141,8 +146,9 @@ function Shell() {
         <div className={`main-inner ${view === "inference" ? "" : "wide"}`}>
           {view === "overview" && <Dashboard />}
           {view === "inference" && <InferencePanel onOpenLibrary={() => setView("knowledge")} askTarget={askTarget} onAskTargetUsed={() => setAskTarget(null)} />}
-          {view === "watch" && <WatchPanel />}
-          {view === "knowledge" && <KnowledgePanel />}
+          {view === "watch" && <WatchPanel draft={watchDraft} onDraftUsed={() => setWatchDraft(null)} />}
+          {view === "equipment" && <EquipmentPanel />}
+          {view === "knowledge" && <KnowledgePanel onWatch={(draft) => { setWatchDraft(draft); setView("watch"); }} />}
           {view === "flows" && <FlowsPanel />}
           {view === "mesh" && <MeshPanel onAskOn={(nodeId) => { setAskTarget(nodeId); setView("inference"); }} />}
         </div>

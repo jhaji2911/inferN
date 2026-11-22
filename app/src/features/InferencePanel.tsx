@@ -214,7 +214,9 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [privacy, setPrivacy] = useState<Privacy>("mesh");
-  const [capable, setCapable] = useState(false);
+  // On by default: a phone's small built-in model must not shadow a stronger
+  // one on a paired laptop. The router still falls back when that is offline.
+  const [capable, setCapable] = useState(true);
   const [target, setTarget] = useState("auto");
   const [model, setModel] = useState("auto");
   const [length, setLength] = useState("768");
@@ -259,9 +261,15 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   const available = local.length + peers.reduce((sum, peer) => sum + peer.providers.filter((p) => p.ready).length, 0);
   // The model "Automatic" resolves to depends on where the request will run.
   const targetPeer = peers.find((peer) => peer.node_id === target);
+  // What "most capable" will pick: the router never sends to the cloud unless privacy allows it.
+  const strongest = [...local, ...peers.flatMap((peer) => peer.providers.filter((p) => p.ready))]
+    .filter((p) => privacy === "cloud" || p.locality !== "cloud")
+    .sort((a, b) => b.tier - a.tier)[0];
   const defaultModel = targetPeer
     ? targetPeer.providers.find((provider) => provider.ready)?.models[0]
-    : local[0]?.models[0] ?? peers[0]?.providers[0]?.models[0];
+    : capable && target === "auto"
+      ? strongest?.models[0]
+      : local[0]?.models[0] ?? peers[0]?.providers[0]?.models[0];
 
   function patch(id: string, change: (turn: Turn) => Turn) {
     setTurns((current) => current.map((turn) => (turn.id === id ? change(turn) : turn)));

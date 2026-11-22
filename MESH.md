@@ -154,6 +154,24 @@ instead of the user opening a window there first:
 The control API exposes this as `POST /pairing/request {addrs}`, and a snapshot
 lists the waiting `pair_requests` so every screen can show "X wants to connect".
 
+## MCP for agent hosts
+
+Every node serves a Model Context Protocol server at `/mcp` (the cell at
+`/mesh/mcp`), so any agent host — Claude, an IDE, Home Assistant's MCP client,
+n8n — can use the mesh without a custom integration. It speaks Streamable
+HTTP and answers each POST with plain JSON; it keeps no session, so `GET` is
+refused. Tools:
+
+- `ask` — infer through the mesh (most capable eligible model, privacy `mesh`
+  unless given; `node_id` or `model` pin it), grounded in the library.
+- `search_library`, `list_sources`, `add_note`, `find_limits` — the replicated library; a note
+  replicates to every paired device like any other source.
+- `mesh_status`, `list_devices`, `list_alerts` — read-only views of the cell.
+
+Equipment actions are not exposed yet. Like the rest of the control API the
+endpoint is unauthenticated, so only reachable hosts on the local network can
+use it.
+
 ## Workflows
 
 A workflow is JSON with typed inputs, ordered steps and an output map, run with
@@ -248,6 +266,51 @@ which is also how a sensor or plugin feeds one. Routes: `GET/POST
 (image body), `GET /mesh/watches/alerts`, `POST
 /mesh/watches/alerts/:id/ack`. Alerts travel as sealed `Alert` and `AlertAck`
 ops, so only paired devices see them.
+
+## Equipment
+
+Equipment is what a node can sense and act on: a robot vacuum, a room's
+circuits, a pump on a line. Each device is a manifest:
+
+- **Attributes** are the variables it reports (number, on/off, text, or one of
+  a set of options). Each is fed by its driver (`push`), read from a URL on the
+  local network every interval (`http`, with a dot path into the JSON and an
+  optional bearer token), or by the built-in simulator.
+- **Controls** are what it accepts (a toggle, a choice, a number, an action).
+  Each goes to its driver's queue (`driver`), to a URL (`http`; `{value}` in
+  the body becomes the value as JSON, an empty body sends `{"value": …}`), or
+  to the simulator.
+
+Every control carries a permission: **allowed** runs when asked, **ask** waits
+in *Waiting for approval* until a person approves or denies it (a manifest's
+controls start here), and **blocked** never runs, even when confirmed. Values
+are checked against the manifest before anything happens, and every command
+and permission change is written to the audit log.
+
+A numeric attribute can feed a watch (Equipment → Watch), so its values climb
+the same ladder as a fridge display. A paired node sees each device's
+attributes, current values and controls with their permissions in the node's
+capabilities, but never its feeds, targets or tokens.
+
+Two simulated modules ship for showing the loop without hardware: a robot
+vacuum (drains its battery cleaning room by room, skips the room it is told to
+avoid, returns to charge) and room circuits (read-only power per room and the
+total load; switch a circuit off by hand to stand in for a power cut).
+
+A driver on any client registers its device and then talks to the node:
+
+| Route | Purpose |
+|---|---|
+| `GET /mesh/devices` | Devices with their values, and recent commands |
+| `GET /mesh/devices/modules` | Built-in modules |
+| `POST /mesh/devices` | Register a manifest, `{from_module, name?, zone?}`, or replace one (with `id`) |
+| `DELETE /mesh/devices/:id` | Remove a device and the watches it fed |
+| `POST /mesh/devices/:id/values` | `{values: {key: value}, source}` from the driver |
+| `GET /mesh/devices/:id/commands` | The driver collects its queued commands, once each |
+| `POST /mesh/devices/:id/controls/:key` | `{value, confirmed?, by?}`: run a control |
+| `POST /mesh/devices/:id/controls/:key/permission` | `{permission}` |
+| `POST /mesh/devices/:id/attributes/:key/watch` | `{min?, max?}`: start a watch |
+| `POST /mesh/devices/commands/:id/decide` | `{approve, by?}` for a command waiting for a person |
 
 ## Offline hotspot
 

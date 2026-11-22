@@ -24,6 +24,35 @@ impl Node {
         &self.watches
     }
 
+    /// The temperature and humidity limits a library source states, each
+    /// checked against the sentence it came from. Runs on the most capable
+    /// model in the mesh, because a phone's small model cannot return JSON.
+    pub async fn suggest_limits(self: &Arc<Self>, source_id: &str) -> Result<Vec<crate::limits::Limit>, String> {
+        use crate::limits;
+        let source = self.knowledge.get(source_id).filter(|s| !s.deleted).ok_or("source not found")?;
+        let excerpts = limits::excerpts(&source.body);
+        if excerpts.is_empty() {
+            return Ok(vec![]);
+        }
+        let request = InferRequest {
+            prompt: limits::prompt(&source.title, &excerpts),
+            context: vec![],
+            model: None,
+            max_output_tokens: Some(1500),
+            reasoning: false,
+            system: Some(limits::SYSTEM.into()),
+            format: Some(limits::schema()),
+            temperature: Some(0.0),
+            seed: Some(7),
+            privacy: Privacy::Mesh,
+            strategy: Strategy::MostCapable,
+            retrieve: false,
+            query: None,
+        };
+        let outcome = self.infer(request).await.map_err(|f| f.message)?;
+        Ok(limits::verify(&outcome.text, &excerpts, &source.id, &source.title))
+    }
+
     /// Read a display in a camera frame: text recognition first (on this
     /// device, or a paired one), then the on-device vision model if the text
     /// gave no clear number. Blocking.
@@ -362,6 +391,9 @@ impl Node {
         if !escalation_note.is_empty() {
             detail = join(&detail, &escalation_note);
         }
+        if let Some(basis) = &watch.basis {
+            detail = join(&detail, &format!("{} says: “{}”", basis.source_title, basis.quote));
+        }
         let alert = Alert {
             id: format!("a{}", &pairing::random_session()[..12]),
             watch_id: watch.id.clone(),
@@ -378,6 +410,7 @@ impl Node {
             updated_at: now,
             acked_by: None,
             acked_at: None,
+            basis: watch.basis.clone(),
         };
         self.watches.upsert_alert(alert.clone());
         let started = Instant::now();
@@ -488,6 +521,7 @@ impl Node {
                 updated_at: now,
                 acked_by: None,
                 acked_at: None,
+                basis: None,
             };
             self.watches.upsert_alert(alert.clone());
             self.emit("alert", format!("{} ({})", alert.title, alert.severity));

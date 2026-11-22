@@ -351,6 +351,18 @@ function EditSheet({ watch, onClose, onSaved }: { watch: Partial<Watch> | null; 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const num = (text: string) => (text.trim() === "" ? null : Number(text.replace(",", ".")));
+  const unit = draft.kind === "humidity" ? "%" : "°C";
+  const source = draft.source ?? { kind: "camera" as const };
+  // A Home Assistant entity is read from /api/states/<entity>, its "state" field.
+  const [ha, setHaFields] = useState(() => {
+    const m = source.kind === "http" ? source.url.match(/^(.*)\/api\/states\/([^/?#]+)$/) : null;
+    return { base: m?.[1] ?? "", entity: m?.[2] ?? "", token: source.kind === "http" ? source.token ?? "" : "" };
+  });
+  const setHa = (change: Partial<typeof ha>) => {
+    const next = { ...ha, ...change };
+    setHaFields(next);
+    setDraft({ ...draft, source: { kind: "http", url: `${next.base.trim().replace(/\/$/, "")}/api/states/${next.entity.trim()}`, path: "state", token: next.token || null } });
+  };
 
   async function save() {
     setBusy(true);
@@ -377,19 +389,48 @@ function EditSheet({ watch, onClose, onSaved }: { watch: Partial<Watch> | null; 
     <Sheet title={draft.id ? `Edit ${draft.name}` : "New watch"} onClose={onClose}>
       <div className="field"><label htmlFor="w-name">Name</label><Input id="w-name" value={draft.name ?? ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></div>
       <div className="field"><label htmlFor="w-zone">Zone</label><Input id="w-zone" value={draft.zone ?? ""} onChange={(e) => setDraft({ ...draft, zone: e.target.value })} /></div>
+      {draft.basis && (
+        <div className="callout" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span className="t-small">Limits from <strong>{draft.basis.source_title}</strong>:</span>
+          <span className="t-small limit-quote">“{draft.basis.quote}”</span>
+          <span className="t-small t-faint">Check them against the document before you save. Alerts will quote it.</span>
+        </div>
+      )}
       <div className="row wrap" style={{ gap: "var(--space-2)" }}>
-        <div className="field" style={{ width: 110 }}><label htmlFor="w-min">Lowest °C</label><Input id="w-min" inputMode="decimal" value={draft.min ?? ""} onChange={(e) => setDraft({ ...draft, min: num(e.target.value) })} /></div>
-        <div className="field" style={{ width: 110 }}><label htmlFor="w-max">Highest °C</label><Input id="w-max" inputMode="decimal" value={draft.max ?? ""} onChange={(e) => setDraft({ ...draft, max: num(e.target.value) })} /></div>
+        <div className="field" style={{ width: 110 }}><label htmlFor="w-min">Lowest {unit}</label><Input id="w-min" inputMode="decimal" value={draft.min ?? ""} onChange={(e) => setDraft({ ...draft, min: num(e.target.value) })} /></div>
+        <div className="field" style={{ width: 110 }}><label htmlFor="w-max">Highest {unit}</label><Input id="w-max" inputMode="decimal" value={draft.max ?? ""} onChange={(e) => setDraft({ ...draft, max: num(e.target.value) })} /></div>
         <div className="field" style={{ width: 150 }}><label htmlFor="w-sustain">Breach after (min)</label><Input id="w-sustain" inputMode="numeric" value={draft.sustain_minutes ?? 10} onChange={(e) => setDraft({ ...draft, sustain_minutes: Number(e.target.value.replace(/\D/g, "")) || 0 })} /></div>
         <div className="field" style={{ width: 150 }}><label htmlFor="w-interval">Read every (s)</label><Input id="w-interval" inputMode="numeric" value={draft.interval_s ?? 30} onChange={(e) => setDraft({ ...draft, interval_s: Number(e.target.value.replace(/\D/g, "")) || 30 })} /></div>
       </div>
-      <div className="field">
+      {(source.kind === "camera" || source.kind === "push" || source.kind === "http") && (
+        <div className="field">
+          <label htmlFor="w-source">Readings from</label>
+          <select id="w-source" className="select" value={source.kind}
+            onChange={(e) => setDraft({ ...draft, source: e.target.value === "http" ? { kind: "http", url: "", path: "state", token: null } : { kind: e.target.value as "camera" | "push" } })}>
+            <option value="camera">A phone camera reading a display</option>
+            <option value="push">A sensor that posts readings</option>
+            <option value="http">Home Assistant</option>
+          </select>
+          {source.kind === "push" && <span className="t-small t-faint">POST {"{ value }"} to /watches/&lt;id&gt;/reading, or type readings in by hand.</span>}
+        </div>
+      )}
+      {source.kind === "http" && (
+        <div className="row wrap" style={{ gap: "var(--space-2)" }}>
+          <div className="field grow"><label htmlFor="w-ha">Home Assistant address</label>
+            <Input id="w-ha" placeholder="http://homeassistant.local:8123" value={ha.base} onChange={(e) => setHa({ base: e.target.value })} /></div>
+          <div className="field grow"><label htmlFor="w-entity">Entity</label>
+            <Input id="w-entity" placeholder="sensor.freezer_temperature" value={ha.entity} onChange={(e) => setHa({ entity: e.target.value })} /></div>
+          <div className="field grow"><label htmlFor="w-token">Long-lived token</label>
+            <Input id="w-token" type="password" value={ha.token} onChange={(e) => setHa({ token: e.target.value })} /></div>
+        </div>
+      )}
+      {!draft.basis && draft.kind !== "humidity" && <div className="field">
         <label htmlFor="w-product">What it stores</label>
         <select id="w-product" className="select" value={draft.product ?? "pharma"} onChange={(e) => setDraft({ ...draft, product: e.target.value })}>
           {PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
         <span className="t-small t-faint">On a breach, a stronger device runs the cold-chain triage workflow for this product against your procedures.</span>
-      </div>
+      </div>}
       {error && <div className="callout callout-error" role="alert">{error}</div>}
       <div className="row" style={{ gap: "var(--space-2)" }}>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>{draft.id ? "Save" : "Create watch"}</Button>
@@ -401,7 +442,7 @@ function EditSheet({ watch, onClose, onSaved }: { watch: Partial<Watch> | null; 
   );
 }
 
-export function WatchPanel() {
+export function WatchPanel({ draft, onDraftUsed }: { draft?: Partial<Watch> | null; onDraftUsed?: () => void } = {}) {
   const { snapshot } = useMesh();
   const narrow = useNarrow();
   const [list, setList] = useState<WatchView[] | null>(null);
@@ -409,6 +450,13 @@ export function WatchPanel() {
   const [editing, setEditing] = useState<Partial<Watch> | null | "new">(null);
   const [camera, setCamera] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+
+  // A limit picked in the library arrives as a draft to confirm.
+  useEffect(() => {
+    if (!draft) return;
+    setEditing(draft);
+    onDraftUsed?.();
+  }, [draft, onDraftUsed]);
 
   const load = useCallback(async () => {
     try {
