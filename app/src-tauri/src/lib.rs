@@ -32,6 +32,75 @@ async fn hotspot(app: tauri::AppHandle, action: String) -> Result<serde_json::Va
     }
 }
 
+/// The built-in sensors this device can watch (phone only; empty elsewhere).
+#[tauri::command]
+async fn phone_sensors(app: tauri::AppHandle) -> Vec<String> {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(device) = aetherion_device::get(&app) {
+            return tauri::async_runtime::spawn_blocking(move || device.sensors().unwrap_or_default()).await.unwrap_or_default();
+        }
+        return Vec::new();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+}
+
+/// Reads the phone's built-in sensors for watches that use them, each when
+/// its interval is due, and hands the values to the node. Ends with the node.
+#[cfg(target_os = "android")]
+fn spawn_phone_sensor_loop(app: tauri::AppHandle, node: std::sync::Weak<aetherion_mesh::Node>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let Some(n) = node.upgrade() else { break };
+            if n.is_stopped() {
+                break;
+            }
+            let now = aetherion_mesh::util::now_ms();
+            for view in n.watches().list() {
+                let watch = view.watch;
+                let aetherion_mesh::watch::Source::Phone { sensor } = &watch.source else { continue };
+                let due = n.watches().last_reading_at(&watch.id).map_or(true, |at| now.saturating_sub(at) + 1000 >= watch.interval_s as u64 * 1000);
+                if !watch.enabled || !due {
+                    continue;
+                }
+                let Ok(device) = aetherion_device::get(&app) else { break };
+                let name = sensor.clone();
+                let read = tauri::async_runtime::spawn_blocking(move || device.read_sensor(&name)).await.unwrap_or_else(|e| Err(e.to_string()));
+                let source = format!("phone · {}", sensor.replace('_', " "));
+                let _ = match read {
+                    Ok(value) => n.watch_reading(&watch.id, Some(value), 0.97, &source, None).await,
+                    Err(reason) => n.watch_reading(&watch.id, None, 0.0, &source, Some(reason)).await,
+                };
+            }
+        }
+    });
+}
+
+/// The phone pretends to be a Bluetooth thermometer showing `temp_c` (BTHome
+/// v2), for testing and demos without one; `None` stops.
+#[tauri::command]
+async fn ble_simulate_sensor(app: tauri::AppHandle, temp_c: Option<f64>) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let payload: String = match temp_c {
+            Some(t) => aetherion_mesh::sensors::bthome_payload(t, 100, (aetherion_mesh::util::now_ms() / 1000 % 256) as u8).iter().map(|b| format!("{b:02x}")).collect(),
+            None => String::new(),
+        };
+        let device = aetherion_device::get(&app)?;
+        return tauri::async_runtime::spawn_blocking(move || device.ble_sensor(&payload)).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, temp_c);
+        Err("Broadcasting as a sensor runs on the phone.".into())
+    }
+}
+
 /// Join a phone's offline hotspot (macOS), then wait for it to answer at `expect`.
 #[tauri::command]
 async fn wifi_join(ssid: String, passphrase: String, expect: Vec<String>) -> Result<(), String> {
@@ -209,7 +278,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(aetherion_device::init())
-        .invoke_handler(tauri::generate_handler![ble_advertise, ble_stop, ble_scan, haptic, server_status, server_start, server_stop, server_settings, hotspot, wifi_join, wifi_leave, wifi_status]);
+        .invoke_handler(tauri::generate_handler![ble_advertise, ble_stop, ble_scan, haptic, server_status, server_start, server_stop, server_settings, hotspot, wifi_join, wifi_leave, wifi_status, ble_simulate_sensor, phone_sensors]);
 
     #[cfg(mobile)]
     {
@@ -271,6 +340,8 @@ pub fn run() {
 
                 match aetherion_mesh::Node::start(cfg, providers).await {
                     Ok(node) => {
+                        #[cfg(target_os = "android")]
+                        spawn_phone_sensor_loop(handle.clone(), std::sync::Arc::downgrade(&node));
                         handle.manage(node);
                     }
                     Err(e) => {

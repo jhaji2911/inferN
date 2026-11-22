@@ -145,6 +145,45 @@ impl<R: Runtime> DevicePlugin<R> {
         }
     }
 
+    /// The phone's built-in sensors (light, pressure, vibration, ...).
+    pub fn sensors(&self) -> Result<Vec<String>, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::sensors(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Ok(Vec::new())
+        }
+    }
+
+    /// Read one built-in sensor.
+    pub fn read_sensor(&self, sensor: &str) -> Result<f64, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::read_sensor(&self.0, sensor);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, sensor);
+            Err("Built-in sensors are read on the phone.".into())
+        }
+    }
+
+    /// Broadcast a BTHome payload (hex) like a Bluetooth thermometer; empty stops.
+    pub fn ble_sensor(&self, payload: &str) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::ble_sensor(&self.0, payload);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, payload);
+            Err("Broadcasting as a sensor runs on the phone.".into())
+        }
+    }
+
     /// The phone's offline hotspot. `action` is start, stop or status.
     pub fn hotspot(&self, action: &str) -> Result<serde_json::Value, String> {
         let command = match action {
@@ -163,6 +202,12 @@ impl<R: Runtime> DevicePlugin<R> {
             Err("The offline hotspot runs on the phone.".into())
         }
     }
+}
+
+/// Listen for Bluetooth advertisements, without connecting (desktop).
+#[cfg(not(mobile))]
+pub async fn scan_adverts(window: std::time::Duration) -> Result<Vec<serde_json::Value>, String> {
+    desktop::scan_adverts(window).await
 }
 
 /// Scan for BLE pairing payloads (desktop).

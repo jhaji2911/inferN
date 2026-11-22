@@ -4,6 +4,8 @@
 
 #[path = "node_watch.rs"]
 mod watching;
+#[path = "node_device.rs"]
+mod devices;
 
 use crate::{
     audit::{self, AuditLog},
@@ -116,6 +118,8 @@ pub struct PeerView {
     pub vision: Option<String>,
     /// What this peer is watching (as of its last capabilities).
     pub watches: Vec<crate::watch::WatchSummary>,
+    /// The equipment this peer can sense and act on (as of its last capabilities).
+    pub devices: Vec<crate::device::DeviceSummary>,
     /// Whether the peer's source library matches this node's. `None` until known.
     pub knowledge_synced: Option<bool>,
 }
@@ -358,6 +362,7 @@ struct PeerState {
     ocr: Option<String>,
     vision: Option<String>,
     watches: Vec<crate::watch::WatchSummary>,
+    devices: Vec<crate::device::DeviceSummary>,
 }
 
 pub struct Node {
@@ -377,6 +382,7 @@ pub struct Node {
     knowledge: KnowledgeStore,
     workflows: WorkflowStore,
     watches: crate::watch::WatchStore,
+    devices: crate::device::DeviceStore,
     checks: Mutex<HashMap<String, ProviderCheck>>,
     verifying: Mutex<HashSet<String>>,
     analysis: Mutex<AnalysisStatus>,
@@ -433,6 +439,7 @@ impl Node {
             knowledge: KnowledgeStore::open(cfg.data_dir.join("knowledge")),
             workflows: WorkflowStore::open(cfg.data_dir.join("workflows")),
             watches: crate::watch::WatchStore::open(cfg.data_dir.join("watches.json")),
+            devices: crate::device::DeviceStore::open(cfg.data_dir.join("devices.json")),
             checks: Mutex::new(HashMap::new()),
             verifying: Mutex::new(HashSet::new()),
             analysis: Mutex::new(AnalysisStatus::default()),
@@ -496,6 +503,7 @@ impl Node {
                     n.prune_discovery();
                     n.verify_pending();
                     n.check_watches();
+                    n.check_devices();
                 })
                 .await;
             }
@@ -1081,6 +1089,7 @@ impl Node {
                         state.ocr = capabilities.ocr;
                         state.vision = capabilities.vision;
                         state.watches = capabilities.watches;
+                        state.devices = capabilities.devices;
                         state.providers = capabilities.providers;
                         if !capabilities.knowledge_digest.is_empty() {
                             state.knowledge_digest = Some(capabilities.knowledge_digest.clone());
@@ -1300,6 +1309,7 @@ impl Node {
                     ocr: state.ocr.clone(),
                     vision: state.vision.clone(),
                     watches: state.watches.clone(),
+                    devices: state.devices.clone(),
                     knowledge_synced: state.knowledge_digest.as_ref().map(|digest| *digest == library.digest),
                 }
             })
@@ -1543,6 +1553,7 @@ impl Node {
                     vision: vision::engine(),
                     knowledge_digest: self.knowledge.digest(),
                     watches: self.watches.summaries(),
+                    devices: self.devices.summaries(),
                 },
             },
             Op::Describe { name: _, data } => match ocr::decode(&data).and_then(|bytes| vision::describe(&bytes, None)) {
@@ -1907,6 +1918,8 @@ where
         .nest("/knowledge", crate::knowledge_api::router::<S>())
         .nest("/workflows", crate::workflow_api::router::<S>())
         .nest("/watches", crate::watch_api::router::<S>())
+        .nest("/devices", crate::device_api::router::<S>())
+        .nest("/mcp", crate::mcp_api::router::<S>())
 }
 
 async fn h_events<S>(State(state): State<S>) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>>

@@ -29,13 +29,51 @@ const RISING_PER_HOUR: f64 = 2.0;
 /// Reads below this confidence are treated as unreadable.
 pub const MIN_READ_CONFIDENCE: f32 = 0.5;
 
+/// Where a watch's readings come from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    /// A device's camera reads a display (the Watch screen's camera mode).
+    #[default]
+    Camera,
+    /// Something posts values to `/watches/:id/reading`.
+    Push,
+    /// The node reads a value from a URL on the local network every interval:
+    /// Home Assistant (`/api/states/<entity>`, path `state`), Shelly, ESPHome,
+    /// or any JSON endpoint.
+    Http {
+        url: String,
+        /// Dot path to the number in the JSON (`state`, `temperature`, `data.0.t`); empty for a bare value.
+        #[serde(default)]
+        path: String,
+        /// Sent as `Authorization: Bearer …` (Home Assistant's long-lived token).
+        #[serde(default)]
+        token: Option<String>,
+    },
+    /// A sensor built into the device hosting the watch, sampled by its app:
+    /// light, pressure, vibration, battery_temperature, ambient_temperature
+    /// or humidity (what the device has).
+    Phone { sensor: String },
+    /// A Bluetooth thermometer that broadcasts its reading; see `sensors.rs`.
+    Ble {
+        sensor: String,
+        #[serde(default)]
+        label: Option<String>,
+    },
+}
+
+/// Shown instead of a stored token.
+pub const MASK: &str = "••••••";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Watch {
     pub id: String,
     pub name: String,
     pub zone: String,
-    /// What is measured; the rules and workflow treat it as °C.
+    /// What is measured: temperature (°C), light (lux), pressure (hPa),
+    /// vibration (m/s²) or humidity (%). Only temperature watches escalate to
+    /// the cold-chain workflow.
     pub kind: String,
     /// Passed to the workflow: pharma, dairy, frozen, ...
     pub product: String,
@@ -49,6 +87,9 @@ pub struct Watch {
     pub workflow: Option<String>,
     pub enabled: bool,
     pub created_at: u64,
+    pub source: Source,
+    /// The document sentence the limits were taken from, if any.
+    pub basis: Option<crate::limits::Basis>,
 }
 
 impl Default for Watch {
@@ -66,17 +107,63 @@ impl Default for Watch {
             workflow: Some("cold-chain-triage".into()),
             enabled: true,
             created_at: 0,
+            source: Source::Camera,
+            basis: None,
         }
     }
 }
 
+/// The unit a kind of measurement is shown in.
+pub fn unit_for(kind: &str) -> &'static str {
+    match kind {
+        "temperature" => "°C",
+        "light" => "lux",
+        "pressure" => "hPa",
+        "vibration" => "m/s²",
+        "humidity" | "battery" | "level" => "%",
+        "power" => "W",
+        _ => "",
+    }
+}
+
 impl Watch {
+    pub fn unit(&self) -> &'static str {
+        unit_for(&self.kind)
+    }
+
+    pub fn is_temperature(&self) -> bool {
+        self.kind == "temperature"
+    }
+
+    /// A value with its unit: "9.2 °C", "40 lux", "71 %".
+    pub fn show(&self, value: f64) -> String {
+        match self.unit() {
+            "" => format!("{value}"),
+            "%" => format!("{value}%"),
+            unit => format!("{value} {unit}"),
+        }
+    }
+
     pub fn limits(&self) -> String {
+        let unit = self.unit();
         match (self.min, self.max) {
-            (Some(lo), Some(hi)) => format!("{lo} to {hi} °C"),
-            (None, Some(hi)) => format!("at most {hi} °C"),
-            (Some(lo), None) => format!("at least {lo} °C"),
+            (Some(lo), Some(hi)) => format!("{lo} to {hi} {unit}").trim_end().to_string(),
+            (None, Some(hi)) => format!("at most {}", self.show(hi)),
+            (Some(lo), None) => format!("at least {}", self.show(lo)),
             (None, None) => "no limits set".into(),
+        }
+    }
+
+    /// How close to a limit counts as close: half a degree for temperature,
+    /// a twentieth of the safe range for anything else.
+    fn margin(&self) -> f64 {
+        if self.is_temperature() {
+            return MARGIN;
+        }
+        match (self.min, self.max) {
+            (Some(lo), Some(hi)) => (hi - lo).abs() * 0.05,
+            (Some(limit), None) | (None, Some(limit)) => limit.abs().max(1.0) * 0.05,
+            _ => 0.0,
         }
     }
 
@@ -85,7 +172,8 @@ impl Watch {
     }
 
     fn near_limit(&self, value: f64) -> bool {
-        self.max.is_some_and(|hi| value > hi - MARGIN) || self.min.is_some_and(|lo| value < lo + MARGIN)
+        let margin = self.margin();
+        self.max.is_some_and(|hi| value > hi - margin) || self.min.is_some_and(|lo| value < lo + margin)
     }
 }
 
@@ -158,6 +246,9 @@ pub struct Alert {
     pub acked_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_at: Option<u64>,
+    /// The document sentence the breached limit came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<crate::limits::Basis>,
 }
 
 impl Alert {
@@ -334,16 +425,16 @@ pub fn evaluate(watch: &Watch, history: &[Reading]) -> RuleOutcome {
 
     let verdict = if watch.out_of_range(value) {
         if minutes_out >= watch.sustain_minutes {
-            reasons.push(format!("{value} °C has been outside {} for {minutes_out} min", watch.limits()));
+            reasons.push(format!("{} has been outside {} for {minutes_out} min", watch.show(value), watch.limits()));
             "breach"
         } else {
-            reasons.push(format!("{value} °C is outside {}, for {minutes_out} min so far", watch.limits()));
+            reasons.push(format!("{} is outside {}, for {minutes_out} min so far", watch.show(value), watch.limits()));
             "flag"
         }
     } else if watch.near_limit(value) {
-        reasons.push(format!("{value} °C is close to the limit ({})", watch.limits()));
+        reasons.push(format!("{} is close to the limit ({})", watch.show(value), watch.limits()));
         "flag"
-    } else if trend.is_some_and(|t| t >= RISING_PER_HOUR) && watch.max.is_some() {
+    } else if watch.is_temperature() && trend.is_some_and(|t| t >= RISING_PER_HOUR) && watch.max.is_some() {
         reasons.push(format!("rising {:.1} °C per hour towards {} °C", trend.unwrap_or_default(), watch.max.unwrap_or_default()));
         "flag"
     } else if unreadable > 0 {
@@ -380,6 +471,12 @@ struct State {
     alerts: Vec<Alert>,
     /// Watches with a ladder run in progress, so readings do not pile up.
     busy: std::collections::HashSet<String>,
+    /// Bluetooth sensors heard recently, by id: (reading, when).
+    sensors: HashMap<String, (crate::sensors::SensorReading, u64)>,
+    /// Someone is choosing a sensor: scan until this time.
+    scan_until: u64,
+    /// Network sensors with a read in flight.
+    polling: std::collections::HashSet<String>,
 }
 
 pub struct WatchStore {
@@ -393,6 +490,8 @@ pub struct WatchStore {
 pub struct WatchSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: String,
     pub zone: String,
     pub min: Option<f64>,
     pub max: Option<f64>,
@@ -425,6 +524,9 @@ impl WatchStore {
             assessments: saved.assessments,
             alerts: saved.alerts,
             busy: Default::default(),
+            sensors: HashMap::new(),
+            scan_until: 0,
+            polling: Default::default(),
         };
         Self { path, state: Mutex::new(state) }
     }
@@ -458,10 +560,15 @@ impl WatchStore {
             .iter()
             .map(|watch| {
                 let history = state.history.get(&watch.id);
+                let mut watch = watch.clone();
+                if let Source::Http { token: Some(token), .. } = &mut watch.source {
+                    *token = MASK.into();
+                }
+                let assessment = state.assessments.get(&watch.id).cloned();
                 WatchView {
-                    watch: watch.clone(),
+                    watch,
                     latest: history.and_then(|h| h.back().cloned()),
-                    assessment: state.assessments.get(&watch.id).cloned(),
+                    assessment,
                     series: history
                         .map(|h| h.iter().filter_map(|r| r.value.filter(|_| r.confidence >= MIN_READ_CONFIDENCE).map(|v| (r.ts, v))).rev().take(120).collect::<Vec<_>>().into_iter().rev().collect())
                         .unwrap_or_default(),
@@ -476,6 +583,7 @@ impl WatchStore {
             .map(|view| WatchSummary {
                 id: view.watch.id.clone(),
                 name: view.watch.name.clone(),
+                kind: view.watch.kind.clone(),
                 zone: view.watch.zone.clone(),
                 min: view.watch.min,
                 max: view.watch.max,
@@ -498,6 +606,13 @@ impl WatchStore {
         if watch.name.is_empty() || watch.name.len() > 80 {
             return Err("Give the watch a name of up to 80 characters.".into());
         }
+        match &watch.source {
+            Source::Http { url, .. } if !(url.starts_with("http://") || url.starts_with("https://")) => {
+                return Err("The sensor address must start with http:// or https://.".into());
+            }
+            Source::Ble { sensor, .. } if sensor.trim().is_empty() => return Err("Choose a Bluetooth sensor.".into()),
+            _ => {}
+        }
         if let (Some(lo), Some(hi)) = (watch.min, watch.max) {
             if lo >= hi {
                 return Err("The lower limit must be below the upper limit.".into());
@@ -513,6 +628,12 @@ impl WatchStore {
         match state.watches.iter_mut().find(|w| w.id == watch.id) {
             Some(existing) => {
                 watch.created_at = existing.created_at;
+                // The screens only ever see the mask; keep the stored token.
+                if let (Source::Http { token: new, .. }, Source::Http { token: old, .. }) = (&mut watch.source, &existing.source) {
+                    if new.as_deref() == Some(MASK) {
+                        *new = old.clone();
+                    }
+                }
                 *existing = watch.clone();
             }
             None => state.watches.push(watch.clone()),
@@ -573,6 +694,38 @@ impl WatchStore {
 
     pub fn end(&self, id: &str) {
         self.lock().busy.remove(id);
+    }
+
+    /// Claim a network read for a watch; false if one is in flight.
+    pub fn begin_poll(&self, id: &str) -> bool {
+        self.lock().polling.insert(id.to_string())
+    }
+
+    pub fn end_poll(&self, id: &str) {
+        self.lock().polling.remove(id);
+    }
+
+    // ---- Bluetooth sensors
+
+    pub fn saw_sensor(&self, reading: crate::sensors::SensorReading, at: u64) {
+        self.lock().sensors.insert(reading.id.clone(), (reading, at));
+    }
+
+    /// Sensors heard in the last five minutes, nearest (strongest) first.
+    /// Asking also keeps the scanner running for a minute.
+    pub fn nearby_sensors(&self, now: u64) -> Vec<(crate::sensors::SensorReading, u64)> {
+        let mut state = self.lock();
+        state.scan_until = now + 60_000;
+        let mut list: Vec<_> = state.sensors.values().filter(|(_, at)| now.saturating_sub(*at) < 300_000).cloned().collect();
+        list.sort_by_key(|(r, _)| std::cmp::Reverse(r.rssi.unwrap_or(-127)));
+        list
+    }
+
+    /// Whether a device that can scan should: a watch reads a Bluetooth
+    /// sensor, or someone is choosing one.
+    pub fn wants_ble_scan(&self, now: u64) -> bool {
+        let state = self.lock();
+        state.scan_until > now || state.watches.iter().any(|w| w.enabled && matches!(w.source, Source::Ble { .. }))
     }
 
     // ---- alerts
@@ -720,7 +873,7 @@ mod tests {
         let store = WatchStore::open(dir.join("w.json"));
         let alert = |id: &str, kind: &str, title: &str| Alert {
             id: id.into(), watch_id: "w".into(), watch_name: "Fridge".into(), zone: String::new(), origin_node: String::new(), origin_name: String::new(),
-            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None,
+            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None, basis: None,
         };
         store.upsert_alert(alert("s", "stale", "Fridge: no readings"));
         store.upsert_alert(alert("old", "", "Fridge: no readings"));
@@ -755,6 +908,34 @@ mod tests {
         assert!(!plausible(Some(&previous), 9.0, 30_000), "4.6 to 9 in 30 s is a misread");
         assert!(plausible(Some(&previous), 9.0, 10 * 60_000), "4.4 °C over 10 min can happen with the door open");
         assert!(plausible(None, 9.0, 0));
+    }
+
+    #[test]
+    fn a_light_watch_speaks_lux_and_skips_the_temperature_trend() {
+        let lights = Watch { kind: "light".into(), min: None, max: Some(50.0), sustain_minutes: 5, ..fridge() };
+        // Rising fast in lux is not the fridge trend rule.
+        let history: Vec<Reading> = (0..10).map(|m| reading(m, 10.0 + m as f64)).collect();
+        assert_eq!(evaluate(&lights, &history).verdict, "normal");
+        let history: Vec<Reading> = (0..8).map(|m| reading(m, 300.0)).collect();
+        let outcome = evaluate(&lights, &history);
+        assert_eq!(outcome.verdict, "breach");
+        assert!(outcome.reasons[0].starts_with("300 lux has been outside at most 50 lux"), "{:?}", outcome.reasons);
+        assert_eq!(fridge().show(4.5), "4.5 °C");
+    }
+
+    #[test]
+    fn a_network_token_is_masked_and_kept() {
+        let dir = std::env::temp_dir().join(format!("watch-token-{}", std::process::id()));
+        let store = WatchStore::open(dir.join("w.json"));
+        let source = Source::Http { url: "http://ha.local:8123/api/states/sensor.fridge".into(), path: "state".into(), token: Some("secret".into()) };
+        let saved = store.put(Watch { name: "Fridge".into(), source, ..Watch::default() }, 1).unwrap();
+        let shown = store.list().remove(0).watch;
+        assert!(matches!(&shown.source, Source::Http { token: Some(t), .. } if t == MASK));
+        // Saving what the screen showed keeps the real token.
+        store.put(Watch { id: saved.id.clone(), ..shown }, 2).unwrap();
+        assert!(matches!(store.get(&saved.id).unwrap().source, Source::Http { token: Some(t), .. } if t == "secret"));
+        assert!(store.put(Watch { name: "Bad".into(), source: Source::Http { url: "ftp://x".into(), path: String::new(), token: None }, ..Watch::default() }, 3).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

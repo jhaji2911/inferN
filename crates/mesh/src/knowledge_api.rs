@@ -114,6 +114,15 @@ where
     Ok(Json(json!({ "installed": installed.len(), "analysing": queued })))
 }
 
+/// Limits the source states, for a person to turn into watches.
+async fn limits<S>(State(state): State<S>, Path(id): Path<String>) -> Result<Json<Value>, ApiError>
+where
+    Arc<Node>: FromRef<S>,
+{
+    let limits = Arc::<Node>::from_ref(&state).suggest_limits(&id).await.map_err(bad)?;
+    Ok(Json(json!({ "limits": limits })))
+}
+
 async fn get_source<S>(State(state): State<S>, Path(id): Path<String>) -> Result<Json<KnowledgeSource>, ApiError>
 where
     Arc<Node>: FromRef<S>,
@@ -265,4 +274,5 @@ where
         .route("/analyse", post(analyse::<S>))
         .route("/seed", get(packs::<S>).post(seed::<S>))
         .route("/:id", get(get_source::<S>).delete(remove::<S>))
+        .route("/:id/limits", post(limits::<S>))
 }

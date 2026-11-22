@@ -545,6 +545,16 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
         <Badge tone={live ? "success" : "warning"}><span className={`live-dot ${live ? "" : "idle"}`} /> {live ? "live" : "reconnecting"}</Badge>
       </div>
 
+      {joined && (
+        <div className="callout callout-warning">
+          <div className="analysis-bar">
+            <span className="grow">This Mac is on <strong>{joined}</strong>, a phone's offline hotspot, so it has no internet over Wi-Fi.</span>
+            <Button variant="secondary" disabled={busy} onClick={() => void leaveHotspot()}>Leave hotspot</Button>
+          </div>
+        </div>
+      )}
+
+      <div className="devices-layout">
       <Card>
         <Stack gap="var(--space-3)">
           <Radar snapshot={snapshot} entries={entries} onPick={(entry) => setPicked(entry.key)} />
@@ -558,14 +568,6 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
         </Stack>
       </Card>
 
-      {joined && (
-        <div className="callout callout-warning">
-          <div className="analysis-bar">
-            <span className="grow">This Mac is on <strong>{joined}</strong>, a phone's offline hotspot, so it has no internet over Wi-Fi.</span>
-            <Button variant="secondary" disabled={busy} onClick={() => void leaveHotspot()}>Leave hotspot</Button>
-          </div>
-        </div>
-      )}
 
       <div className="grid-2">
         <Card>
@@ -644,6 +646,7 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
             <Text size="small" mono muted>{me.addrs.join("  ·  ") || "no network address"}</Text>
           </Stack>
         </Card>
+      </div>
       </div>
 
       <Card>

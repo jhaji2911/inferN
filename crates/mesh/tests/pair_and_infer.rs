@@ -100,6 +100,41 @@ async fn two_nodes_pair_and_share_inference() {
     assert!(err.message.contains("No eligible provider"), "got: {}", err.message);
 }
 
+/// The phone has its own small model; choosing the laptop or the laptop's model
+/// must reach the laptop and never be answered by the phone instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_can_reach_the_laptops_model() {
+    let nano: Arc<dyn Provider> = Arc::new(echo_provider("nano", Locality::OnDevice, 1));
+    let ollama: Arc<dyn Provider> = Arc::new(echo_provider("ollama", Locality::OnDevice, 2));
+    let laptop = node("laptop", vec![ollama]).await;
+    let phone = node("phone", vec![nano]).await;
+
+    let code = laptop.open_pairing().code;
+    phone.pair_blocking(&[format!("127.0.0.1:{}", laptop.port())], &code).expect("pair");
+    phone.refresh_now().await;
+
+    let mut by_node = request(Privacy::Mesh);
+    by_node.strategy = Strategy::Specific(laptop.id().to_string());
+    let outcome = phone.infer(by_node).await.expect("run on the laptop");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    // The same choice as the app's chat screen sends it.
+    let from_ui: InferRequest = serde_json::from_value(serde_json::json!({
+        "prompt": "hello", "privacy": "mesh", "strategy": { "specific": laptop.id() },
+    }))
+    .expect("parse");
+    let outcome = phone.infer(from_ui).await.expect("run on the laptop from the UI");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    let mut by_model = request(Privacy::Mesh);
+    by_model.model = Some("ollama-model".into());
+    let outcome = phone.infer(by_model).await.expect("the laptop's model");
+    assert_eq!(outcome.served_by.provider_id, "ollama");
+
+    let outcome = phone.infer(request(Privacy::Mesh)).await.expect("automatic");
+    assert_eq!(outcome.served_by.provider_id, "nano", "automatic stays local first");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn wrong_code_cannot_pair() {
     let nano: Arc<dyn Provider> = Arc::new(echo_provider("nano", Locality::OnDevice, 1));
@@ -406,4 +441,86 @@ async fn a_watch_alerts_paired_devices_and_one_acknowledgement_clears_it_everywh
     assert_eq!(after.status, Status::Alert);
     assert!(after.alert_id.is_none());
     assert_eq!(watcher.watches().alerts().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watches_read_network_and_bluetooth_sensors() {
+    use aetherion_mesh::sensors::{bthome_payload, Advert};
+    use aetherion_mesh::watch::{Source, Status, Watch};
+    use std::io::{BufRead, BufReader, Write};
+
+    // A stand-in Home Assistant: answers only with the right token.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut authorized = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                authorized |= line.to_ascii_lowercase().starts_with("authorization: bearer ha-token");
+            }
+            let (status, body) = if authorized { ("200 OK", r#"{"entity_id":"sensor.fridge","state":"9.4","attributes":{"unit_of_measurement":"°C"}}"#) } else { ("401 Unauthorized", "{}") };
+            let mut out = stream;
+            let _ = write!(out, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+
+    let node = node("site", vec![]).await;
+    let url = format!("http://127.0.0.1:{port}/api/states/sensor.fridge");
+    let fridge = node
+        .watches()
+        .put(Watch { name: "Fridge".into(), max: Some(8.0), sustain_minutes: 0, workflow: None, source: Source::Http { url, path: "state".into(), token: Some("ha-token".into()) }, ..Watch::default() }, 0)
+        .unwrap();
+    node.check_watches();
+    let mut read = None;
+    for _ in 0..60 {
+        if let Some(latest) = node.watches().list().into_iter().find(|w| w.watch.id == fridge.id).and_then(|w| w.latest) {
+            read = Some(latest);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let read = read.expect("a network reading");
+    assert_eq!(read.value, Some(9.4));
+    assert!(read.source.starts_with("network · 127.0.0.1"), "{}", read.source);
+    let view = node.watches().list().into_iter().find(|w| w.watch.id == fridge.id).unwrap();
+    assert_eq!(view.assessment.unwrap().status, Status::Alert, "9.4 °C over an 8 °C limit");
+
+    // A Bluetooth thermometer broadcasting BTHome.
+    let probe = node
+        .watches()
+        .put(Watch { name: "Freezer".into(), min: Some(-25.0), max: Some(-15.0), source: Source::Ble { sensor: "AA:BB:CC".into(), label: None }, ..Watch::default() }, 0)
+        .unwrap();
+    assert!(node.watches().wants_ble_scan(0));
+    let payload: String = bthome_payload(-18.5, 90, 1).iter().map(|b| format!("{b:02x}")).collect();
+    let advert = Advert {
+        id: "AA:BB:CC".into(),
+        name: Some("probe".into()),
+        rssi: Some(-58),
+        service_data: [("0000fcd2-0000-1000-8000-00805f9b34fb".to_string(), payload)].into_iter().collect(),
+        ..Advert::default()
+    };
+    let noise = Advert { id: "other".into(), ..Advert::default() };
+    assert_eq!(node.ingest_adverts(vec![advert, noise]).await, 1);
+    let view = node.watches().list().into_iter().find(|w| w.watch.id == probe.id).unwrap();
+    assert_eq!(view.latest.as_ref().and_then(|r| r.value), Some(-18.5));
+    assert_eq!(view.assessment.unwrap().status, Status::Normal);
+    // The same sensor under a new address (a phone restarting its broadcast) is found by name.
+    let named = node
+        .watches()
+        .put(Watch { name: "By name".into(), interval_s: 5, source: Source::Ble { sensor: "old-address".into(), label: Some("probe".into()) }, ..Watch::default() }, 0)
+        .unwrap();
+    let payload: String = bthome_payload(5.5, 90, 2).iter().map(|b| format!("{b:02x}")).collect();
+    let moved = Advert { id: "new-address".into(), name: Some("probe ".into()), service_data: [("0000fcd2-0000-1000-8000-00805f9b34fb".to_string(), payload)].into_iter().collect(), ..Advert::default() };
+    node.ingest_adverts(vec![moved]).await;
+    let view = node.watches().list().into_iter().find(|w| w.watch.id == named.id).unwrap();
+    assert_eq!(view.latest.and_then(|r| r.value), Some(5.5));
+
+    let nearby = node.watches().nearby_sensors(aetherion_mesh::util::now_ms());
+    assert_eq!(nearby.len(), 2, "the old and the new address");
+    assert!(nearby.iter().all(|(r, _)| r.format == "bthome"));
 }

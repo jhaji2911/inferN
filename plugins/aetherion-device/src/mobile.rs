@@ -115,3 +115,27 @@ pub fn hotspot<R: Runtime>(handle: &PluginHandle<R>, command: &str) -> Result<se
     }
     Ok(value)
 }
+
+/// Broadcast a BTHome payload (hex) as a Bluetooth thermometer; empty stops.
+pub fn ble_sensor<R: Runtime>(handle: &PluginHandle<R>, payload: &str) -> Result<String, String> {
+    let value: serde_json::Value = handle.run_mobile_plugin("bleSensor", serde_json::json!({ "payload": payload })).map_err(|e| e.to_string())?;
+    if let Some(err) = value.get("error").and_then(|e| e.as_str()) {
+        return Err(err.to_string());
+    }
+    Ok(value.get("status").and_then(|s| s.as_str()).unwrap_or("ok").to_string())
+}
+
+/// Which built-in sensors this phone has.
+pub fn sensors<R: Runtime>(handle: &PluginHandle<R>) -> Result<Vec<String>, String> {
+    let value: serde_json::Value = handle.run_mobile_plugin("listSensors", ()).map_err(|e| e.to_string())?;
+    Ok(value["sensors"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default())
+}
+
+/// Read one built-in sensor (blocks up to a few seconds).
+pub fn read_sensor<R: Runtime>(handle: &PluginHandle<R>, sensor: &str) -> Result<f64, String> {
+    let value: serde_json::Value = handle.run_mobile_plugin("readSensor", serde_json::json!({ "sensor": sensor })).map_err(|e| e.to_string())?;
+    if let Some(err) = value.get("error").and_then(|e| e.as_str()) {
+        return Err(err.to_string());
+    }
+    value["value"].as_f64().ok_or_else(|| "no value".to_string())
+}

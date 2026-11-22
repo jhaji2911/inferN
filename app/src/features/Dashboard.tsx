@@ -44,9 +44,11 @@ function ModelChecks({ snapshot }: { snapshot: Snapshot }) {
           <Title>Model checks</Title>
           <Button variant="secondary" disabled={busy || models.length === 0} onClick={() => void run()}>{busy ? "Checking…" : "Check models now"}</Button>
         </div>
-        <Text size="small" muted>
-          Document analysis and workflows need a model that can answer in checked JSON. A model is only used for them after it has read a short report and answered correctly.
-        </Text>
+        <div className="phone-hide">
+          <Text size="small" muted>
+            Document analysis and workflows need a model that can answer in checked JSON. A model is only used for them after it has read a short report and answered correctly.
+          </Text>
+        </div>
         {models.length === 0 && <Text muted>No model is ready on this device.</Text>}
         {models.map((provider) => {
           const check = checks.find((c) => c.provider_id === provider.id);

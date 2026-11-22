@@ -58,6 +58,8 @@ export interface PeerView {
   vision?: string | null;
   /** What this peer is watching, as of its last check-in. */
   watches?: import("./watches").WatchSummary[];
+  /** The equipment this peer can sense and act on, as of its last check-in. */
+  devices?: import("./devices").DeviceSummary[];
   /** Whether this peer's source library matches ours; null until known. */
   knowledge_synced?: boolean | null;
 }

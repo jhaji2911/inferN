@@ -9,11 +9,39 @@ import {
   type DomainMap,
   type KnowledgeSource,
   type Library,
+  type Limit,
   type StarterPack,
 } from "../lib/knowledge";
 import { Badge, Button, Card, Input, Segmented, Spinner, Stack, Switch, Text, TextArea, Title } from "../design/components";
 import { Icon } from "../design/icons";
 import { haptic } from "../lib/haptics";
+import type { Watch } from "../lib/watches";
+
+/** "1.1 to 4.4 °C", "at most −17.8 °C", "at least 5 °C". */
+function showLimit(limit: Limit): string {
+  const unit = limit.kind === "humidity" ? "%" : " °C";
+  const n = (v: number) => `${v < 0 ? "−" : ""}${Math.abs(v)}${unit}`;
+  if (limit.min != null && limit.max != null) return `${n(limit.min)} to ${n(limit.max)}`;
+  return limit.max != null ? `at most ${n(limit.max)}` : `at least ${n(limit.min!)}`;
+}
+
+/** A new watch with a limit's numbers, ready for a person to confirm. */
+function draftFrom(limit: Limit): Partial<Watch> {
+  return {
+    name: limit.subject.charAt(0).toUpperCase() + limit.subject.slice(1),
+    zone: limit.basis.source_title.replace(/\.[a-z0-9]+$/i, ""),
+    kind: limit.kind,
+    product: "other",
+    min: limit.min,
+    max: limit.max,
+    sustain_minutes: 10,
+    interval_s: 60,
+    workflow: null,
+    enabled: true,
+    basis: limit.basis,
+    source: { kind: "push" },
+  };
+}
 
 type AddTab = "files" | "web" | "note";
 type KindFilter = "all" | "file" | "photo" | "url" | "note";
@@ -43,9 +71,11 @@ function highlight(text: string, query: string): ReactNode[] {
   return text.split(pattern).map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
 }
 
-function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: () => void }) {
+function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; onRemoved: () => void; onWatch?: (draft: Partial<Watch>) => void }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [limits, setLimits] = useState<Limit[] | null>(null);
+  const [finding, setFinding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,6 +88,19 @@ function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: 
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function findLimits() {
+    if (limits !== null) return setLimits(null);
+    setFinding(true);
+    setError(null);
+    try {
+      setLimits((await knowledge.limits(source.id)).limits);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setFinding(false);
     }
   }
 
@@ -97,6 +140,24 @@ function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: 
         {preview !== null && (
           <div className="excerpt">{preview.slice(0, 4000)}{preview.length > 4000 ? "\n…" : ""}</div>
         )}
+        {finding && <span className="t-small t-muted"><Spinner /> Reading the limits this document states…</span>}
+        {limits !== null && (
+          <div className="limits">
+            {limits.length === 0 && <span className="t-small t-muted">No temperature or humidity limits found.</span>}
+            {limits.map((limit, index) => (
+              <div key={index} className="limit">
+                <div className="row" style={{ gap: "var(--space-2)", alignItems: "baseline" }}>
+                  <strong>{limit.subject}</strong>
+                  <span className="limit-value">{showLimit(limit)}</span>
+                  <span className="grow" />
+                  {onWatch && <Button variant="ghost" onClick={() => onWatch(draftFrom(limit))}><Icon name="eye" small /> Watch this</Button>}
+                </div>
+                <span className="t-small t-muted limit-quote">“{limit.basis.quote}”</span>
+              </div>
+            ))}
+            {limits.length > 0 && <span className="t-small t-faint">Each number was checked against the sentence it came from. Confirm before relying on it.</span>}
+          </div>
+        )}
       </div>
       <div className="actions">
         {confirming ? (
@@ -109,6 +170,9 @@ function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: 
             <button className="icon-btn" onClick={() => void togglePreview()} aria-label={`Preview ${source.title}`} aria-expanded={preview !== null}>
               {loading ? <Spinner /> : <Icon name={preview !== null ? "x" : "eye"} small />}
             </button>
+            <button className="icon-btn" onClick={() => void findLimits()} aria-label={`Find limits in ${source.title}`} aria-expanded={limits !== null} title="Find limits">
+              {finding ? <Spinner /> : <Icon name="sliders" small />}
+            </button>
             <button className="icon-btn" onClick={() => setConfirming(true)} aria-label={`Remove ${source.title}`}>
               <Icon name="trash" small />
             </button>
@@ -119,7 +183,7 @@ function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: 
   );
 }
 
-export function KnowledgePanel() {
+export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) => void } = {}) {
   const { snapshot } = useMesh();
   const [library, setLibrary] = useState<Library | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +196,8 @@ export function KnowledgePanel() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // On a phone the topic list starts at two rows.
+  const [allTopics, setAllTopics] = useState(false);
   const [kind, setKind] = useState<KindFilter>("all");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ContextItem[] | null>(null);
@@ -345,7 +411,7 @@ export function KnowledgePanel() {
                 </button>
               </div>
             </div>
-            <div className="row wrap" style={{ gap: 6 }}>
+            <div className={`row wrap chips ${allTopics ? "" : "chips-collapsed"}`} style={{ gap: 6 }}>
               {domains.topics.slice(0, 40).map((entry) => (
                 <button key={entry.topic} className={`chip ${filter.toLowerCase() === entry.topic.toLowerCase() ? "active" : ""}`}
                   title={entry.sources.join(", ")} onClick={() => { setFilter(filter.toLowerCase() === entry.topic.toLowerCase() ? "" : entry.topic); setKind("all"); }}>
@@ -354,6 +420,11 @@ export function KnowledgePanel() {
                 </button>
               ))}
             </div>
+            {domains.topics.length > 8 && (
+              <button className="chip phone-only" style={{ alignSelf: "flex-start" }} onClick={() => setAllTopics((v) => !v)}>
+                {allTopics ? "Show fewer" : `Show all ${Math.min(40, domains.topics.length)} topics`}
+              </button>
+            )}
             {domains.glossary.length > 0 && (
               <div className="stack" style={{ gap: "var(--space-2)" }}>
                 <button className="chip" style={{ alignSelf: "flex-start" }} aria-expanded={showGlossary} onClick={() => setShowGlossary((open) => !open)}>
@@ -538,7 +609,7 @@ export function KnowledgePanel() {
         )}
         {visible.length > 0 && (
           <div className="rows">
-            {visible.map((source) => <SourceRow key={source.id} source={source} onRemoved={() => void load()} />)}
+            {visible.map((source) => <SourceRow key={source.id} source={source} onRemoved={() => void load()} onWatch={onWatch} />)}
           </div>
         )}
         {sources.length > 0 && visible.length === 0 && <Text muted>No source matches this filter.</Text>}

@@ -7,11 +7,15 @@
 
 pub mod audit;
 pub mod confidence;
+pub mod device;
+pub mod device_api;
 pub mod discovery;
 pub mod identity;
 pub mod ingest;
 pub mod knowledge;
 pub mod knowledge_api;
+pub mod limits;
+pub mod mcp_api;
 pub mod node;
 pub mod ocr;
 pub mod pairing;
@@ -21,6 +25,7 @@ pub mod providers;
 pub mod router;
 pub mod seed;
 pub mod seal;
+pub mod sensors;
 pub mod trust;
 pub mod util;
 pub mod vision;

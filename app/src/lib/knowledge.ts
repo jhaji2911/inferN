@@ -81,6 +81,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** A limit a document states, checked against its own sentence. */
+export interface Limit {
+  subject: string;
+  kind: "temperature" | "humidity" | string;
+  min: number | null;
+  max: number | null;
+  basis: import("./watches").Basis;
+}
+
 export const knowledge = {
   list: (): Promise<Library> => call(""),
   search: (query: string, limit = 5): Promise<{ results: ContextItem[] }> =>
@@ -104,6 +113,7 @@ export const knowledge = {
   },
   body: (id: string): Promise<{ body: string }> => call(`/${encodeURIComponent(id)}`),
   remove: (id: string): Promise<{ removed: boolean }> => call(`/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  limits: (id: string): Promise<{ limits: Limit[] }> => call(`/${encodeURIComponent(id)}/limits`, { method: "POST" }),
   sync: (): Promise<{ pulled: number }> => call("/sync", { method: "POST" }),
   domains: (): Promise<{ domains: DomainMap; analysis: AnalysisStatus }> => call("/domains"),
   analyse: (redo = false): Promise<{ queued: number; analysis: AnalysisStatus }> =>
