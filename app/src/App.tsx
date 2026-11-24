@@ -15,9 +15,10 @@ import { haptic } from "./lib/haptics";
 import { ServerProvider } from "./lib/server";
 import { ServerControl } from "./features/ServerControl";
 import { Sheet } from "./design/Sheet";
+import { IntegrationsPanel } from "./features/IntegrationsPanel";
 import type { Watch } from "./lib/watches";
 
-type View = "inference" | "watch" | "equipment" | "knowledge" | "flows" | "mesh" | "overview";
+type View = "inference" | "watch" | "equipment" | "knowledge" | "flows" | "mesh" | "integrations" | "overview";
 
 const NAV: { id: View; label: string; icon: string }[] = [
   { id: "inference", label: "Ask", icon: "chat" },
@@ -26,15 +27,17 @@ const NAV: { id: View; label: string; icon: string }[] = [
   { id: "knowledge", label: "Library", icon: "library" },
   { id: "flows", label: "Flows", icon: "flow" },
   { id: "mesh", label: "Devices", icon: "mesh" },
+  { id: "integrations", label: "Integrations", icon: "link" },
   { id: "overview", label: "Overview", icon: "overview" },
 ];
 
 /** On a phone the bar holds four sections; the rest sit under More. */
 const PRIMARY: View[] = ["inference", "watch", "knowledge", "mesh"];
 const MORE: { id: View; detail: string }[] = [
-  { id: "equipment", detail: "Devices this node can sense and act on, and who may use them" },
+  { id: "equipment", detail: "Things this device can sense and control, and who may use them" },
   { id: "flows", detail: "Workflows with fixed inputs and checked outputs" },
-  { id: "overview", detail: "Model checks, this cell and the audit trail" },
+  { id: "integrations", detail: "Send alerts to other apps, and let AI assistants connect" },
+  { id: "overview", detail: "Model checks, the hub and a record of what happened" },
 ];
 
 /** The phone's bottom bar: icons, with the open section's name in a pill. */
@@ -94,9 +97,9 @@ function StatusStrip({ onOpen }: { onOpen: (view: View) => void }) {
   return (
     <div className="status-strip">
       <button className="status-pill" onClick={() => onOpen("mesh")}
-        title={live ? "Live updates connected" : "Reconnecting to this device's node"}>
+        title={live ? "Live updates connected" : "Reconnecting…"}>
         <span className={`live-dot ${live ? "" : "idle"}`} />
-        {snapshot ? <><strong>{online}</strong> of {snapshot.peers.length} peers</> : "node offline"}
+        {snapshot ? <><strong>{online}</strong> of {snapshot.peers.length} devices</> : "offline"}
       </button>
       {snapshot?.knowledge && (
         <button className="status-pill optional" onClick={() => onOpen("knowledge")} title="Shared source library">
@@ -150,6 +153,7 @@ function Shell() {
           {view === "equipment" && <EquipmentPanel />}
           {view === "knowledge" && <KnowledgePanel onWatch={(draft) => { setWatchDraft(draft); setView("watch"); }} />}
           {view === "flows" && <FlowsPanel />}
+          {view === "integrations" && <IntegrationsPanel />}
           {view === "mesh" && <MeshPanel onAskOn={(nodeId) => { setAskTarget(nodeId); setView("inference"); }} />}
         </div>
       </main>

@@ -150,6 +150,7 @@ async fn call_tool(node: &Arc<Node>, name: &str, args: &Value) -> Result<Value, 
             Ok(match node.knowledge().put(title, "note", "note", &ingest::tidy(body), node.name()) {
                 Ok(source) => {
                     node.knowledge_changed(format!("Added note “{}”", source.title));
+                    node.publish("source.added", json!({ "source": source }));
                     text_result(json!({ "source": { "id": source.id, "title": source.title } }), false)
                 }
                 Err(e) => text_result(json!(e), true),

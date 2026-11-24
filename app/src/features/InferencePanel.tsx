@@ -48,7 +48,7 @@ const HISTORY_TURNS = 3;
 
 const PRIVACY: { value: Privacy; label: string; title: string }[] = [
   { value: "device", label: "This device", title: "The prompt never leaves this device" },
-  { value: "mesh", label: "Mesh", title: "This device or paired devices, on-device models only" },
+  { value: "mesh", label: "My devices", title: "This device or your paired devices, never the cloud" },
   { value: "cloud", label: "Cloud allowed", title: "Also allow cloud-backed providers" },
 ];
 
@@ -121,7 +121,7 @@ function SourceChips({ sources }: { sources: ContextItem[] }) {
         <span className="section-label">Sources</span>
         {sources.map((source, index) => (
           <button key={index} className={`chip ${open === index ? "active" : ""}`} aria-expanded={open === index}
-            onClick={() => setOpen(open === index ? null : index)} title="Show the retrieved passage">
+            onClick={() => setOpen(open === index ? null : index)} title="Show where this came from">
             <span>[{index + 1}] {source.title}</span>
             <span className="t-faint">{Math.round(source.score * 100)}%</span>
           </button>
@@ -153,7 +153,7 @@ function TurnView({ turn, now, onRetry }: { turn: Turn; now: number; onRetry: ()
     <div className="turn">
       <div className="bubble-user">{turn.question}</div>
       <div className={`answer ${turn.status === "failed" ? "failed" : ""}`} aria-live="polite" aria-busy={working}>
-        <div className="trace" aria-label="Route">
+        <div className="trace" aria-label="How it was answered">
           {turn.trace.map((step, index) => (
             <span key={index} className="row" style={{ gap: 4 }}>
               {index > 0 && <span className="trace-arrow">›</span>}
@@ -186,7 +186,7 @@ function TurnView({ turn, now, onRetry }: { turn: Turn; now: number; onRetry: ()
               {turn.servedBy.node_name} · {turn.servedBy.model}
             </Badge>
           )}
-          {turn.servedBy?.locality === "cloud" && <span>left the mesh (cloud)</span>}
+          {turn.servedBy?.locality === "cloud" && <span>answered in the cloud</span>}
           {turn.firstTokenAt && <span title="Time to first token">first token {seconds(turn.firstTokenAt - turn.startedAt)}</span>}
           {rate && <span>{rate.toFixed(0)} tok/s</span>}
           <span>{working ? `${seconds(now - turn.startedAt)}…` : `total ${seconds(end - turn.startedAt)}`}</span>
@@ -287,7 +287,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
     const id = crypto.randomUUID();
     const turn: Turn = {
       id, question, answer: "", status: "working", sources: [], tokens: 0, startedAt: Date.now(),
-      trace: [{ label: grounded ? "Searching library" : "Routing", state: "active" }],
+      trace: [{ label: grounded ? "Searching library" : "Finding a model", state: "active" }],
     };
     haptic("click");
     stickRef.current = true;
@@ -315,22 +315,22 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           patch(id, (t) => ({
             ...t,
             sources: update.items,
-            trace: advance(t.trace, "done", { label: "Routing", state: "active" }).map((step, index) =>
-              index === 0 ? { ...step, label: update.items.length ? `${update.items.length} passage${update.items.length === 1 ? "" : "s"}` : "No matching source" } : step),
+            trace: advance(t.trace, "done", { label: "Finding a model", state: "active" }).map((step, index) =>
+              index === 0 ? { ...step, label: update.items.length ? `${update.items.length} source${update.items.length === 1 ? "" : "s"} found` : "No matching source" } : step),
           }));
           break;
         case "candidates":
           patch(id, (t) => ({
             ...t,
-            trace: t.trace.map((step) => step.label === "Routing"
-              ? { ...step, label: `${update.count} route${update.count === 1 ? "" : "s"}`, state: "done" as const } : step),
+            trace: t.trace.map((step) => step.label === "Finding a model"
+              ? { ...step, label: `${update.count} model${update.count === 1 ? "" : "s"} available`, state: "done" as const } : step),
           }));
           break;
         case "attempt":
           // A second attempt means the previous provider failed and the router moved on.
           patch(id, (t) => ({
             ...t,
-            trace: advance(t.trace, "failed", { label: `${update.node_name} · ${update.provider.replace(/\s*\(.*\)$/, "")}`, state: "active" }, "failed, trying the next route"),
+            trace: advance(t.trace, "failed", { label: `${update.node_name} · ${update.provider.replace(/\s*\(.*\)$/, "")}`, state: "active" }, "failed, trying another"),
           }));
           break;
         case "token":
@@ -403,7 +403,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
         }}>
         {turns.length === 0 && (
           <div className="chat-empty">
-            <h1 style={{ fontSize: 22 }}>Ask your mesh</h1>
+            <h1 style={{ fontSize: 22 }}>Ask your devices</h1>
             <span className="t-muted">
               Answers stream from the fastest eligible model on this device or a paired one, grounded in{" "}
               {sourceCount ? `${sourceCount} shared source${sourceCount === 1 ? "" : "s"}` : "your shared library"}.
@@ -457,7 +457,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
             <Segmented value={length} options={LENGTH} onChange={setLength} label="Answer length" />
           </div>
           <Switch checked={grounded} onChange={setGrounded} label="Use shared sources"
-            description="Retrieve matching passages from the library first." />
+            description="Look up your documents first, and answer from them." />
           <Switch checked={capable} onChange={setCapable} disabled={target !== "auto"} label="Prefer most capable"
             description="Pick the strongest model, even on another device." />
           <Switch checked={reasoning} onChange={setReasoning} label="Reasoning"

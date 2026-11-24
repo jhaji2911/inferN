@@ -50,7 +50,11 @@ impl Node {
             query: None,
         };
         let outcome = self.infer(request).await.map_err(|f| f.message)?;
-        Ok(limits::verify(&outcome.text, &excerpts, &source.id, &source.title))
+        let found = limits::verify(&outcome.text, &excerpts, &source.id, &source.title);
+        if !found.is_empty() {
+            self.publish("limits.found", json!({ "source_id": source.id, "source_title": source.title, "limits": found }));
+        }
+        Ok(found)
     }
 
     /// Read a display in a camera frame: text recognition first (on this
@@ -129,7 +133,12 @@ impl Node {
             None => step(0, "Sense", "unreadable", format!("{source}: {}", raw.as_deref().unwrap_or("no value")), None, started),
         };
         let reading = Reading { ts: now_ms(), value, confidence: if value.is_some() { confidence.clamp(0.0, 1.0) } else { 0.0 }, source: source.into(), raw };
-        self.run_ladder(watch, reading, sense).await
+        let (watch_id, name, unit) = (watch.id.clone(), watch.name.clone(), watch.unit());
+        let assessment = self.run_ladder(watch, reading, sense).await?;
+        self.publish("reading.recorded", json!({
+            "watch_id": watch_id, "watch": name, "value": value, "unit": unit, "source": source, "status": assessment.status,
+        }));
+        Ok(assessment)
     }
 
     /// Bluetooth advertisements from whichever device scanned. Decodes the
@@ -411,8 +420,11 @@ impl Node {
             acked_by: None,
             acked_at: None,
             basis: watch.basis.clone(),
+            delivered_to: vec![],
+            escalated_at: None,
         };
         self.watches.upsert_alert(alert.clone());
+        self.publish("alert.raised", self.alert_event(&alert));
         let started = Instant::now();
         let reached = self.deliver_alert(alert).await;
         steps.push(step(4, "People", "alert", format!("Alerted this device and {reached} paired device{}", if reached == 1 { "" } else { "s" }), None, started));
@@ -424,9 +436,13 @@ impl Node {
     async fn deliver_alert(self: &Arc<Self>, alert: Alert) -> usize {
         self.emit("alert", format!("{} ({})", alert.title, alert.severity));
         let node = self.clone();
-        tokio::task::spawn_blocking(move || node.broadcast(&Op::Alert { alert }))
-            .await
-            .unwrap_or(0)
+        tokio::task::spawn_blocking(move || {
+            let reached = node.send_to(&node.online_peers(), &Op::Alert { alert: alert.clone() });
+            node.watches.mark_delivered(&alert.id, &reached);
+            reached.len()
+        })
+        .await
+        .unwrap_or(0)
     }
 
     /// Send an op to every online peer at once; count who answered.
@@ -452,6 +468,7 @@ impl Node {
         let by = self.cfg.name.clone();
         let alert = self.watches.ack(id, &by, now_ms())?;
         self.emit("alert", format!("{} acknowledged on {by}", alert.title));
+        self.publish("alert.acknowledged", self.alert_event(&alert));
         let node = self.clone();
         let op = Op::AlertAck { id: id.to_string(), by };
         std::thread::spawn(move || node.broadcast(&op));
@@ -461,6 +478,9 @@ impl Node {
     pub(super) fn receive_ack(&self, id: &str, by: &str) -> Reply {
         if let Some(alert) = self.watches.ack(id, by, now_ms()) {
             self.emit("alert", format!("{} acknowledged on {by}", alert.title));
+            if alert.origin_node == self.id() {
+                self.publish("alert.acknowledged", self.alert_event(&alert));
+            }
         }
         Reply::Pong
     }
@@ -522,10 +542,14 @@ impl Node {
                 acked_by: None,
                 acked_at: None,
                 basis: None,
+                delivered_to: vec![],
+                escalated_at: None,
             };
             self.watches.upsert_alert(alert.clone());
             self.emit("alert", format!("{} ({})", alert.title, alert.severity));
-            self.broadcast(&Op::Alert { alert });
+            self.publish("alert.raised", self.alert_event(&alert));
+            let reached = self.send_to(&self.online_peers(), &Op::Alert { alert: alert.clone() });
+            self.watches.mark_delivered(&alert.id, &reached);
         }
     }
 }

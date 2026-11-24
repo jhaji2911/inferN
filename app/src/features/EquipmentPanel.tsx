@@ -369,7 +369,7 @@ export function EquipmentPanel() {
           <span className="t-body t-muted keep">
             {total > 0
               ? `${total} device${total === 1 ? "" : "s"} across ${1 + remote.length} node${remote.length ? "s" : ""}${pending.length ? `, ${pending.length} waiting for approval` : ""}.`
-              : "What this node can sense and act on, and who may use each control."}
+              : "What this device can sense and control, and who may use each control."}
           </span>
         </Stack>
         <Button variant="primary" onClick={() => setAdding(true)}><Icon name="plus" small /> Add equipment</Button>

@@ -599,3 +599,8 @@ span.attr-action { cursor: default; }
   .command-line { flex-wrap: wrap; }
 }
 .limit-value { font-family: var(--font-mono); font-size: 13px; }
+.hook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 6px 16px; }
+.hook-event { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.hook-event input { margin-top: 3px; }
+.deliveries { display: flex; flex-direction: column; gap: 6px; }
+.delivery { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

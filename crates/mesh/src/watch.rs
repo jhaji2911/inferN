@@ -249,6 +249,13 @@ pub struct Alert {
     /// The document sentence the breached limit came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis: Option<crate::limits::Basis>,
+    /// Paired devices that have this version of the alert (on the device
+    /// that raised it); or, where it was answered, whether the raiser heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered_to: Vec<String>,
+    /// When it went out as unanswered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_at: Option<u64>,
 }
 
 impl Alert {
@@ -761,10 +768,13 @@ impl WatchStore {
         let mut state = self.lock();
         let new = match state.alerts.iter_mut().find(|a| a.id == alert.id) {
             Some(existing) => {
-                // An acknowledgement is never undone by an older copy.
+                // An acknowledgement is never undone by an older copy, and
+                // what this device knows about delivery is its own.
                 let acked = existing.acked_at.is_some();
                 if !acked || alert.acked_at.is_some() {
-                    *existing = alert;
+                    let delivered = if alert.acked_at.is_some() && !acked { vec![] } else { std::mem::take(&mut existing.delivered_to) };
+                    let escalated = existing.escalated_at.or(alert.escalated_at);
+                    *existing = Alert { delivered_to: delivered, escalated_at: escalated, ..alert };
                 }
                 false
             }
@@ -781,6 +791,30 @@ impl WatchStore {
         new
     }
 
+    /// Record which paired devices now have an alert.
+    pub fn mark_delivered(&self, id: &str, peers: &[String]) {
+        if peers.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        if let Some(alert) = state.alerts.iter_mut().find(|a| a.id == id) {
+            for peer in peers {
+                if !alert.delivered_to.contains(peer) {
+                    alert.delivered_to.push(peer.clone());
+                }
+            }
+        }
+        self.save(&state);
+    }
+
+    pub fn mark_escalated(&self, id: &str, at: u64) {
+        let mut state = self.lock();
+        if let Some(alert) = state.alerts.iter_mut().find(|a| a.id == id) {
+            alert.escalated_at = Some(at);
+        }
+        self.save(&state);
+    }
+
     /// Mark an alert acknowledged. Returns it, or None if unknown.
     pub fn ack(&self, id: &str, by: &str, at: u64) -> Option<Alert> {
         let mut state = self.lock();
@@ -789,6 +823,8 @@ impl WatchStore {
             alert.acked_at = Some(at);
             alert.acked_by = Some(by.to_string());
             alert.updated_at = at;
+            // Everyone needs the answered version now.
+            alert.delivered_to.clear();
         }
         let out = alert.clone();
         self.save(&state);
@@ -873,7 +909,7 @@ mod tests {
         let store = WatchStore::open(dir.join("w.json"));
         let alert = |id: &str, kind: &str, title: &str| Alert {
             id: id.into(), watch_id: "w".into(), watch_name: "Fridge".into(), zone: String::new(), origin_node: String::new(), origin_name: String::new(),
-            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None, basis: None,
+            kind: kind.into(), severity: "warning".into(), title: title.into(), detail: String::new(), actions: vec![], created_at: 1, updated_at: 1, acked_by: None, acked_at: None, basis: None, delivered_to: vec![], escalated_at: None,
         };
         store.upsert_alert(alert("s", "stale", "Fridge: no readings"));
         store.upsert_alert(alert("old", "", "Fridge: no readings"));

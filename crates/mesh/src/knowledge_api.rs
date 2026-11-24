@@ -141,6 +141,7 @@ where
     let node = Arc::<Node>::from_ref(&state);
     let source = node.knowledge().put(&req.title, "note", "note", &ingest::tidy(&req.body), node.name()).map_err(bad)?;
     node.knowledge_changed(format!("Added note “{}”", source.title));
+    node.publish("source.added", json!({ "source": source }));
     Ok(Json(json!({ "source": source })))
 }
 
@@ -195,7 +196,10 @@ where
         .await
         .unwrap_or_else(|e| Err(format!("could not read this file: {e}")));
         results.push(match outcome {
-            Ok(source) => json!({ "file": filename, "source": source, "bytes": size }),
+            Ok(source) => {
+                node.publish("source.added", json!({ "source": source }));
+                json!({ "file": filename, "source": source, "bytes": size })
+            }
             Err(error) => json!({ "file": filename, "error": error }),
         });
     }
@@ -225,6 +229,7 @@ where
     .map_err(|e| bad(format!("could not read that document: {e}")))?
     .map_err(bad)?;
     node.knowledge_changed(format!("Ingested web source “{}”", source.title));
+    node.publish("source.added", json!({ "source": source }));
     Ok(Json(json!({ "source": source })))
 }
 
@@ -236,6 +241,7 @@ where
     let removed = node.knowledge().remove(&id).map_err(bad)?;
     if removed {
         node.knowledge_changed("Removed a source".into());
+        node.publish("source.removed", json!({ "id": id }));
     }
     Ok(Json(json!({ "removed": removed })))
 }

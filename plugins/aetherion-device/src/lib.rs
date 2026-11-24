@@ -29,6 +29,44 @@ impl<R: Runtime> Clone for DevicePlugin<R> {
 }
 
 impl<R: Runtime> DevicePlugin<R> {
+    /// Keep running in the background (Android); nothing elsewhere.
+    pub fn start_background(&self) -> Result<(), String> {
+        #[cfg(mobile)]
+        {
+            return mobile::start_background(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Ok(())
+        }
+    }
+
+    /// Show an alert as a system notification (Android); nothing elsewhere.
+    pub fn notify(&self, key: &str, title: &str, body: &str, critical: bool) -> Result<(), String> {
+        #[cfg(mobile)]
+        {
+            return mobile::notify(&self.0, key, title, body, critical);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, key, title, body, critical);
+            Ok(())
+        }
+    }
+
+    pub fn cancel_notification(&self, key: &str) -> Result<(), String> {
+        #[cfg(mobile)]
+        {
+            return mobile::cancel_notification(&self.0, key);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = (&self.0, key);
+            Ok(())
+        }
+    }
+
     /// Human-readable AICore status.
     pub fn status(&self) -> Result<String, String> {
         #[cfg(mobile)]

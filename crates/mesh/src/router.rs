@@ -67,14 +67,6 @@ pub struct Plan {
     pub rejected: Vec<Rejection>,
 }
 
-fn privacy_label(p: Privacy) -> &'static str {
-    match p {
-        Privacy::Device => "device",
-        Privacy::Mesh => "mesh",
-        Privacy::Cloud => "cloud",
-    }
-}
-
 fn check_provider(
     req: &GenerateRequest,
     provider: &ProviderInfo,
@@ -87,27 +79,27 @@ fn check_provider(
     match (req.privacy, provider.locality, is_local) {
         (Privacy::Device, Locality::OnDevice, true) => {}
         (Privacy::Device, Locality::OnDevice, false) => {
-            return Err("privacy=device keeps data on this device".into())
+            return Err("this question is set to stay on this device".into())
         }
         (Privacy::Device, Locality::Cloud, _) | (Privacy::Mesh, Locality::Cloud, _) => {
             return Err(format!(
-                "privacy={} excludes cloud-backed providers",
-                privacy_label(req.privacy)
+                "runs in the cloud, and this question is set to stay on your {}",
+                if req.privacy == Privacy::Device { "device" } else { "devices" }
             ))
         }
         (Privacy::Mesh, Locality::OnDevice, _) | (Privacy::Cloud, _, _) => {}
     }
     if let Some(model) = &req.model {
         if !provider.models.iter().any(|m| m == model) {
-            return Err(format!("does not offer model {model}"));
+            return Err(format!("doesn't have the model {model}"));
         }
     }
     if req.format.is_some() && !provider.features.iter().any(|f| f == "structured") {
-        return Err("cannot produce checked JSON, which this request needs".into());
+        return Err("can't answer in the fixed format this needs".into());
     }
     if let Some(limit) = provider.max_context_tokens {
         if tokens > limit {
-            return Err(format!("prompt ~{tokens} tokens exceeds its {limit}-token context"));
+            return Err(format!("the question is too long for it (about {tokens} tokens; it takes {limit})"));
         }
     }
     Ok(())
@@ -145,7 +137,7 @@ pub fn plan(
         if peer.failures >= CIRCUIT_OPEN_AFTER {
             out.rejected.push(Rejection {
                 who: peer.name.clone(),
-                reason: format!("skipped after {} consecutive failures", peer.failures),
+                reason: format!("failed {} times in a row, so skipped for now", peer.failures),
             });
             continue;
         }
@@ -172,7 +164,7 @@ pub fn plan(
         if before > 0 && out.candidates.is_empty() {
             out.rejected.push(Rejection {
                 who: "target".into(),
-                reason: "the requested node has no eligible provider".into(),
+                reason: "the chosen device has no model that can answer".into(),
             });
         }
     }
@@ -246,7 +238,7 @@ mod tests {
         let local = vec![provider("opencode", Locality::Cloud, 3, true)];
         let plan = plan(&req(Privacy::Mesh), &Strategy::LocalFirst, "me", "me", &local, &[]);
         assert!(plan.candidates.is_empty());
-        assert!(plan.rejected[0].reason.contains("excludes cloud"));
+        assert!(plan.rejected[0].reason.contains("runs in the cloud"));
     }
 
     #[test]

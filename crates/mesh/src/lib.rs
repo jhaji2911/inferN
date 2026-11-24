@@ -11,6 +11,8 @@ pub mod device;
 pub mod device_api;
 pub mod discovery;
 pub mod identity;
+pub mod hooks;
+pub mod hooks_api;
 pub mod ingest;
 pub mod knowledge;
 pub mod knowledge_api;
