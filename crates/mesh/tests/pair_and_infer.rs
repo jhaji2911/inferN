@@ -97,7 +97,7 @@ async fn two_nodes_pair_and_share_inference() {
         .infer(request(Privacy::Device))
         .await
         .expect_err("device privacy must not use a peer");
-    assert!(err.message.contains("No eligible provider"), "got: {}", err.message);
+    assert!(err.message.contains("No model can answer this"), "got: {}", err.message);
 }
 
 /// The phone has its own small model; choosing the laptop or the laptop's model
@@ -316,7 +316,7 @@ async fn a_model_must_prove_it_can_produce_checked_json_before_analysis_uses_it(
     // Nothing has been proven yet, so none of them is trusted with a schema.
     assert!(handheld.local_infos().iter().all(|i| !i.features.iter().any(|f| f == "structured")));
     let analysis = handheld.run_workflow("document-abstract", serde_json::json!({"title": "t", "text": "x"}), false).await;
-    assert!(analysis.unwrap_err().contains("checked JSON"), "an unproven model is refused");
+    assert!(analysis.unwrap_err().contains("fixed format"), "an unproven model is refused");
 
     handheld.verify_pending();
     let by_id = |id: &str| handheld.checks().into_iter().find(|c| c.provider_id == id).unwrap();

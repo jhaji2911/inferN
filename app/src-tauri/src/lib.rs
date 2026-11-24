@@ -52,6 +52,54 @@ async fn phone_sensors(app: tauri::AppHandle) -> Vec<String> {
 /// Reads the phone's built-in sensors for watches that use them, each when
 /// its interval is due, and hands the values to the node. Ends with the node.
 #[cfg(target_os = "android")]
+/// Alerts become phone notifications: one per alert, updated when it changes
+/// and cleared once someone answers it, here or on another device.
+#[cfg(target_os = "android")]
+fn spawn_alert_notifications(app: tauri::AppHandle, node: std::sync::Weak<aetherion_mesh::Node>) {
+    tauri::async_runtime::spawn(async move {
+        let Some(n) = node.upgrade() else { return };
+        let mut events = n.subscribe_events();
+        drop(n);
+        let mut shown: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        loop {
+            let Some(n) = node.upgrade() else { break };
+            let Ok(device) = aetherion_device::get(&app) else { break };
+            for alert in n.watches().alerts() {
+                let version = alert.updated_at.max(alert.created_at);
+                if alert.acked_at.is_some() {
+                    if shown.remove(&alert.id).is_some() {
+                        let _ = device.cancel_notification(&alert.id);
+                    }
+                    continue;
+                }
+                if shown.get(&alert.id) == Some(&version) || aetherion_mesh::util::now_ms().saturating_sub(version) > 6 * 3600 * 1000 {
+                    continue;
+                }
+                let mut body = alert.detail.clone();
+                if let Some(basis) = &alert.basis {
+                    body = format!("{} says: “{}”\n{body}", basis.source_title, basis.quote);
+                }
+                if !alert.origin_name.is_empty() {
+                    body.push_str(&format!("\nFrom {}", alert.origin_name));
+                }
+                if device.notify(&alert.id, &alert.title, &body, alert.severity == "critical").is_ok() {
+                    shown.insert(alert.id.clone(), version);
+                }
+            }
+            drop(n);
+            // Wake on the next alert event, or look again in a while anyway.
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_secs(30), events.recv()).await {
+                    Ok(Ok(event)) if event.kind != "alert" => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => return,
+                    _ => break,
+                }
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
 fn spawn_phone_sensor_loop(app: tauri::AppHandle, node: std::sync::Weak<aetherion_mesh::Node>) {
     tauri::async_runtime::spawn(async move {
         loop {
@@ -341,7 +389,15 @@ pub fn run() {
                 match aetherion_mesh::Node::start(cfg, providers).await {
                     Ok(node) => {
                         #[cfg(target_os = "android")]
-                        spawn_phone_sensor_loop(handle.clone(), std::sync::Arc::downgrade(&node));
+                        {
+                            spawn_phone_sensor_loop(handle.clone(), std::sync::Arc::downgrade(&node));
+                            spawn_alert_notifications(handle.clone(), std::sync::Arc::downgrade(&node));
+                            if let Ok(device) = aetherion_device::get(&handle) {
+                                if let Err(e) = device.start_background() {
+                                    eprintln!("background: {e}");
+                                }
+                            }
+                        }
                         handle.manage(node);
                     }
                     Err(e) => {

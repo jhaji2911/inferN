@@ -58,7 +58,7 @@ function ModelChecks({ snapshot }: { snapshot: Snapshot }) {
               <div className="row wrap" style={{ gap: "var(--space-2)" }}>
                 <span style={{ fontWeight: 500 }}>{provider.label.replace(/\s*\(.*\)$/, "")} · {provider.models[0]}</span>
                 {native
-                  ? <Badge tone="success">JSON built in</Badge>
+                  ? <Badge tone="success">fixed format built in</Badge>
                   : !check
                     ? <Badge tone="neutral">not checked yet</Badge>
                     : !check.definitive
@@ -90,7 +90,7 @@ function DeviceOverview() {
     return (
       <Stack gap="var(--space-4)">
         <div className="page-head"><h1>This device</h1></div>
-        <Card><Text muted>Starting the local mesh node…</Text></Card>
+        <Card><Text muted>Starting up…</Text></Card>
       </Stack>
     );
   }
@@ -112,7 +112,7 @@ function DeviceOverview() {
 
       <div className="grid-stats">
         <div className="stat"><span className="t-small t-muted">Models ready</span><span className="stat-value">{ready.length}</span></div>
-        <div className="stat"><span className="t-small t-muted">Peers online</span><span className="stat-value">{peers.filter((p) => p.online).length} / {peers.length}</span></div>
+        <div className="stat"><span className="t-small t-muted">Devices connected</span><span className="stat-value">{peers.filter((p) => p.online).length} / {peers.length}</span></div>
         <div className="stat"><span className="t-small t-muted">Sources</span><span className="stat-value">{snapshot.knowledge?.sources ?? "–"}</span></div>
         <div className="stat"><span className="t-small t-muted">Passages</span><span className="stat-value">{snapshot.knowledge?.chunks ?? "–"}</span></div>
       </div>
@@ -197,20 +197,20 @@ function CellDashboard() {
       <div className="page-head">
         <Stack gap="var(--space-1)">
           <h1>Overview</h1>
-          <Text muted>The cell on this machine: sensor devices, decisions and the audit trail.</Text>
+          <Text muted>This computer acts as the hub: its sensors, its decisions and a record of everything that happened.</Text>
         </Stack>
       </div>
 
       {error ? (
-        <ServerOffline what="The cell" />
+        <ServerOffline what="The hub" />
       ) : (
         <>
           {snapshot && <ModelChecks snapshot={snapshot} />}
 
           <div className="grid-stats">
-            <Stat label="Cell" value={health?.status === "ok" ? "Online" : "—"} />
+            <Stat label="Hub" value={health?.status === "ok" ? "Online" : "—"} />
             <Stat label="Sensor devices" value={`${activeCount} / ${devices.length}`} />
-            <Stat label="Mesh peers online" value={snapshot ? `${snapshot.peers.filter((p) => p.online).length} / ${snapshot.peers.length}` : "—"} />
+            <Stat label="Devices connected" value={snapshot ? `${snapshot.peers.filter((p) => p.online).length} / ${snapshot.peers.length}` : "—"} />
             <Stat label="Shared sources" value={snapshot?.knowledge?.sources ?? "—"} />
           </div>
 

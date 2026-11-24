@@ -35,7 +35,7 @@ const NEW_TEMPLATE = `{
 const STEP_LABEL: Record<string, { label: string; hint: string; icon: string }> = {
   rules: { label: "Rules", hint: "Fixed conditions. No model involved.", icon: "shield" },
   retrieve: { label: "Retrieve", hint: "Passages from the shared library.", icon: "library" },
-  llm: { label: "Model", hint: "Greedy decoding, constrained to a JSON schema.", icon: "bolt" },
+  llm: { label: "Model", hint: "Always the same answer, in a fixed format.", icon: "bolt" },
 };
 
 const TONE_WORDS: Record<string, "error" | "warning" | "success" | "info"> = {
@@ -282,7 +282,7 @@ export function FlowsPanel() {
                 {!selected.builtin && <Button variant="ghost" onClick={() => void workflows.remove(selected.id).then(() => { setSelectedId(null); return load(); })}>Delete</Button>}
               </div>
               <Text size="small" muted>
-                Model steps stay {selected.privacy === "device" ? "on this device" : selected.privacy === "mesh" ? "inside your mesh" : "free to use the cloud"}.
+                Model steps stay {selected.privacy === "device" ? "on this device" : selected.privacy === "mesh" ? "on your own devices" : "free to use the cloud"}.
               </Text>
             </Stack>
           </Card>

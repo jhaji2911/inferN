@@ -6,6 +6,8 @@
 mod watching;
 #[path = "node_device.rs"]
 mod devices;
+#[path = "node_hooks.rs"]
+mod webhooks;
 
 use crate::{
     audit::{self, AuditLog},
@@ -63,6 +65,9 @@ pub struct NodeConfig {
     /// Serve this node's cloud-backed providers to paired peers that opt in.
     pub share_cloud_with_peers: bool,
     pub refresh_every: Duration,
+    /// An alert nobody has answered for this long is sent out again as
+    /// `alert.unacknowledged`, so a webhook can call someone.
+    pub escalate_after: Duration,
 }
 
 impl NodeConfig {
@@ -76,6 +81,7 @@ impl NodeConfig {
             discovery: true,
             share_cloud_with_peers: true,
             refresh_every: Duration::from_secs(8),
+            escalate_after: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -383,6 +389,7 @@ pub struct Node {
     workflows: WorkflowStore,
     watches: crate::watch::WatchStore,
     devices: crate::device::DeviceStore,
+    hooks: Arc<crate::hooks::HookStore>,
     checks: Mutex<HashMap<String, ProviderCheck>>,
     verifying: Mutex<HashSet<String>>,
     analysis: Mutex<AnalysisStatus>,
@@ -440,6 +447,7 @@ impl Node {
             workflows: WorkflowStore::open(cfg.data_dir.join("workflows")),
             watches: crate::watch::WatchStore::open(cfg.data_dir.join("watches.json")),
             devices: crate::device::DeviceStore::open(cfg.data_dir.join("devices.json")),
+            hooks: Arc::new(crate::hooks::HookStore::open(cfg.data_dir.join("hooks.json"))),
             checks: Mutex::new(HashMap::new()),
             verifying: Mutex::new(HashSet::new()),
             analysis: Mutex::new(AnalysisStatus::default()),
@@ -503,7 +511,9 @@ impl Node {
                     n.prune_discovery();
                     n.verify_pending();
                     n.check_watches();
+                    n.follow_up_alerts();
                     n.check_devices();
+                    n.deliver_hooks();
                 })
                 .await;
             }
@@ -1633,10 +1643,10 @@ fn entries_digest_hint(store: &KnowledgeStore, remote: &[crate::knowledge::Manif
 
 fn explain_no_candidates(rejected: &[Rejection], privacy: Privacy) -> String {
     if rejected.is_empty() {
-        return "No inference provider is available on this device or on paired devices.".into();
+        return "No model is available on this device or on your paired devices.".into();
     }
-    let cloud_blocked = rejected.iter().any(|r| r.reason.contains("excludes cloud"));
-    let mut text = String::from("No eligible provider. ");
+    let cloud_blocked = rejected.iter().any(|r| r.reason.contains("runs in the cloud"));
+    let mut text = String::from("No model can answer this. ");
     text.push_str(
         &rejected
             .iter()
@@ -1646,7 +1656,7 @@ fn explain_no_candidates(rejected: &[Rejection], privacy: Privacy) -> String {
             .join("; "),
     );
     if cloud_blocked && privacy != Privacy::Cloud {
-        text.push_str(". Allow cloud-backed providers for this request, or run an on-device model.");
+        text.push_str(". Allow the cloud for this question, or connect a device with its own model.");
     }
     text
 }
@@ -1920,6 +1930,7 @@ where
         .nest("/watches", crate::watch_api::router::<S>())
         .nest("/devices", crate::device_api::router::<S>())
         .nest("/mcp", crate::mcp_api::router::<S>())
+        .nest("/hooks", crate::hooks_api::router::<S>())
 }
 
 async fn h_events<S>(State(state): State<S>) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>>

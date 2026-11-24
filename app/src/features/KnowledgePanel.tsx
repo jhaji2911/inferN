@@ -384,8 +384,8 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
                 : `${domains?.pending} source${domains?.pending === 1 ? " has" : "s have"} not been analysed. Analysis adds a summary, topics and key terms, which also helps retrieval.`}
               <span className="t-small t-muted" style={{ display: "block" }}>
                 {host
-                  ? `Runs on ${host.node} · ${host.model}${host.remote ? " (a connected device, because it is the most capable model that passed the JSON check)" : ""}.`
-                  : "No model has passed the JSON check yet, so analysis cannot run. Connect a device with a capable model."}
+                  ? `Runs on ${host.node} · ${host.model}${host.remote ? " (a connected device, because it has the strongest model that passed the format check)" : ""}.`
+                  : "No model has passed the format check yet, so documents can't be summarised. Connect a device with a stronger model."}
               </span>
               {!analysis?.running && analysis?.last_error && <span className="t-small t-muted"> Last attempt: {analysis.last_error}</span>}
             </span>
@@ -582,7 +582,7 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
               onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && void search()} />
             <Button variant="secondary" onClick={() => void search()} disabled={!query.trim()}><Icon name="search" small /> Search</Button>
           </div>
-          {results?.length === 0 && <Text size="small" muted>No passage matches. The model would answer without sources.</Text>}
+          {results?.length === 0 && <Text size="small" muted>Nothing in your documents matches. The answer would not have sources.</Text>}
           {results?.map((result, index) => (
             <Stack key={index} gap="var(--space-1)">
               <div className="row" style={{ gap: "var(--space-2)" }}>

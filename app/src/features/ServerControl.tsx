@@ -74,7 +74,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
             ))}
             {status.urls.length === 0 && <span className="t-muted">this Mac only (no network address)</span>}
           </span>
-          <span>Mesh</span><span>{status.node_name} · peer port {status.mesh_port}</span>
+          <span>Devices</span><span>{status.node_name} · port {status.mesh_port}</span>
           <span>Models</span><span>{OLLAMA[status.ollama]}</span>
           <span>Running for</span><span>{since(status.since)}</span>
         </div>
@@ -126,7 +126,7 @@ export function ServerControl() {
 }
 
 /** Shown where a screen needs the server: a one-tap start in the desktop app. */
-export function ServerOffline({ what = "This device's node" }: { what?: string }) {
+export function ServerOffline({ what = "This device" }: { what?: string }) {
   const { status, busy, toggle, error } = useServer();
   if (!CAN_HOST) {
     return <div className="callout callout-warning">{what} is not reachable. Turn the server on in the inferN desktop app.</div>;

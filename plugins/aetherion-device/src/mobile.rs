@@ -139,3 +139,24 @@ pub fn read_sensor<R: Runtime>(handle: &PluginHandle<R>, sensor: &str) -> Result
     }
     value["value"].as_f64().ok_or_else(|| "no value".to_string())
 }
+
+/// Keep the app (and its node) running in the background.
+pub fn start_background<R: Runtime>(handle: &PluginHandle<R>) -> Result<(), String> {
+    let _: serde_json::Value = handle.run_mobile_plugin("startBackground", ()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Show an alert as a notification; `key` replaces an earlier one with the same key.
+pub fn notify<R: Runtime>(handle: &PluginHandle<R>, key: &str, title: &str, body: &str, critical: bool) -> Result<(), String> {
+    let _: serde_json::Value = handle
+        .run_mobile_plugin("notify", serde_json::json!({ "key": key, "title": title, "body": body, "critical": critical }))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn cancel_notification<R: Runtime>(handle: &PluginHandle<R>, key: &str) -> Result<(), String> {
+    let _: serde_json::Value = handle
+        .run_mobile_plugin("cancelNotification", serde_json::json!({ "key": key }))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

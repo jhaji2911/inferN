@@ -78,7 +78,7 @@ function ProviderBadges({ providers }: { providers: ProviderInfo[] }) {
             {provider.label.replace(/\s*\(.*\)$/, "")}
             {provider.ready ? (provider.models[0] ? ` · ${provider.models[0]}` : "") : " · not ready"}
             {provider.locality === "cloud" ? " · cloud" : ""}
-            {provider.features?.includes("structured") ? " · JSON ✓" : ""}
+            {provider.features?.includes("structured") ? " · format check passed" : ""}
           </span>
         </Badge>
       ))}
@@ -215,7 +215,7 @@ function DeviceSheet({
               {peer.providers.some((p) => p.ready && p.features?.includes("structured"))
                 ? "Can run document analysis and workflows."
                 : peer.providers.some((p) => p.ready)
-                  ? `Not verified for analysis${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed")) ? `: ${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed"))}` : ". It has not passed the JSON check yet."}`
+                  ? `Not verified for analysis${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed")) ? `: ${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed"))}` : ". It hasn't passed the format check yet."}`
                   : "No model ready."}
             </span>
             <span>Address</span><span className="t-mono">{peer.addrs.slice(0, 2).join(", ")}</span>
@@ -522,7 +522,7 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
       <Stack gap="var(--space-4)">
         <div className="page-head"><h1>Devices</h1></div>
         {IS_ANDROID
-          ? <><div className="callout callout-warning">The node on this phone is still starting.</div>
+          ? <><div className="callout callout-warning">This phone is still starting up.</div>
               <div><Button variant="secondary" onClick={() => void refresh()}>Retry</Button></div></>
           : <ServerOffline />}
       </Stack>

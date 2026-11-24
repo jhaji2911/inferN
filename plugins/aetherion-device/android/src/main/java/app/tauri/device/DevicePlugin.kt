@@ -73,6 +73,19 @@ class DescribeArgs {
 }
 
 @InvokeArg
+class NotifyArgs {
+    var key: String = ""
+    var title: String = ""
+    var body: String = ""
+    var critical: Boolean = false
+}
+
+@InvokeArg
+class CancelArgs {
+    var key: String = ""
+}
+
+@InvokeArg
 class HapticArgs {
     var kind: String = "tick"
 }
@@ -476,6 +489,50 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
      * follows the user's "touch feedback" setting. Alerts use a stronger
      * waveform because they are meant to be noticed.
      */
+    // ---- background and notifications ----------------------------------------
+
+    /** Keep this phone's node running with the app in the background. */
+    @Command
+    fun startBackground(invoke: Invoke) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7101)
+            }
+            val intent = android.content.Intent(activity, KeepAliveService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(intent) else activity.startService(intent)
+            invoke.resolve(JSObject().put("running", true))
+        } catch (e: Exception) {
+            invoke.reject("could not keep running in the background: ${e.message}")
+        }
+    }
+
+    @Command
+    fun stopBackground(invoke: Invoke) {
+        activity.stopService(android.content.Intent(activity, KeepAliveService::class.java))
+        invoke.resolve(JSObject().put("running", false))
+    }
+
+    /** Show an alert as a notification (sound and vibration on its channel). */
+    @Command
+    fun notify(invoke: Invoke) {
+        val args = invoke.parseArgs(NotifyArgs::class.java)
+        try {
+            Notifications.alert(activity.applicationContext, args.key, args.title, args.body, args.critical)
+            invoke.resolve(JSObject().put("shown", true))
+        } catch (e: Exception) {
+            invoke.reject("could not show the notification: ${e.message}")
+        }
+    }
+
+    @Command
+    fun cancelNotification(invoke: Invoke) {
+        val args = invoke.parseArgs(CancelArgs::class.java)
+        Notifications.cancel(activity.applicationContext, args.key)
+        invoke.resolve(JSObject().put("cancelled", true))
+    }
+
     @Command
     fun haptic(invoke: Invoke) {
         val args = invoke.parseArgs(HapticArgs::class.java)
