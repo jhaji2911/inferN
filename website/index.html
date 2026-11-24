@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>inferN: one mesh of AI across every device</title>
+  <meta name="description" content="inferN joins laptops, phones, tablets and workstations into one mesh of AI. Every device brings the model it has, the best node answers each question, and the mesh routes around anything that drops out. No cluster, no cloud required." />
+  <meta property="og:title" content="inferN: every device, thinking together" />
+  <meta property="og:description" content="A mesh of LLMs that anyone can join. Bring any device, any model, or none at all." />
+  <meta property="og:image" content="/media/poster.jpg" />
+  <meta name="theme-color" content="#07090e" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cdefs%3E%3ClinearGradient id=%27g%27 x1=%270%27 x2=%271%27%3E%3Cstop offset=%270%27 stop-color=%27%238fb3ff%27/%3E%3Cstop offset=%271%27 stop-color=%27%235ef0c8%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x=%274%27 y=%274%27 width=%2724%27 height=%2724%27 rx=%278%27 fill=%27url(%23g)%27/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="cursor-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span>inferN</a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#playground">Try it</a>
+      <a href="#uses">Use cases</a>
+      <a href="#devices">Devices</a>
+      <a href="#private">Privacy</a>
+    </nav>
+    <a class="btn btn-small" href="#playground">Break the mesh</a>
+  </header>
+
+  <!-- Hero ------------------------------------------------------------------>
+  <section class="hero" id="top">
+    <canvas id="mesh" aria-hidden="true"></canvas>
+    <div class="hero-inner">
+      <p class="eyebrow reveal">A mesh of LLMs · any device · no cluster</p>
+      <h1 class="headline">
+        <span class="line"><span class="word">Every</span> <span class="word">device,</span></span>
+        <span class="line grad"><span class="word">thinking</span> <span class="word">together.</span></span>
+      </h1>
+      <p class="lede reveal">
+        inferN joins your laptops, phones, tablets and workstations into one mesh of AI. Each device brings
+        the model it has, the best one answers every question, and when a device drops out the mesh routes around it.
+        No cluster to build. No cloud required.
+      </p>
+      <div class="cta reveal">
+        <a class="btn btn-primary magnetic" href="#playground"><span>Try to break it</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></a>
+        <a class="btn btn-ghost magnetic" href="#how">How it works</a>
+      </div>
+      <div class="ticker" aria-hidden="true">
+        <div class="ticker-track">
+          <span>Join with a six-digit code</span><i></i><span>Bring any model, or none</span><i></i><span>Ollama found automatically</span><i></i><span>The best node answers</span><i></i>
+          <span>Routes around failures</span><i></i><span>Context travels with the question</span><i></i><span>Privacy set per request</span><i></i><span>MCP &amp; signed webhooks</span><i></i>
+          <span>Join with a six-digit code</span><i></i><span>Bring any model, or none</span><i></i><span>Ollama found automatically</span><i></i><span>The best node answers</span><i></i>
+          <span>Routes around failures</span><i></i><span>Context travels with the question</span><i></i><span>Privacy set per request</span><i></i><span>MCP &amp; signed webhooks</span><i></i>
+        </div>
+      </div>
+    </div>
+    <div class="scroll-hint" aria-hidden="true"><span></span></div>
+  </section>
+
+  <!-- How it works: sticky story ------------------------------------------>
+  <section class="story" id="how">
+    <div class="story-head reveal">
+      <p class="eyebrow">How it works</p>
+      <h2>Not one big model. <span class="grad">Many, working as one.</span></h2>
+    </div>
+    <div class="story-grid">
+      <div class="steps">
+        <article class="step" data-scene="0">
+          <span class="step-num">01</span>
+          <h3>Join in seconds</h3>
+          <p>Install the app and type the six-digit code shown on any device already in the mesh. That's it. Pairing is end-to-end encrypted, and there is no server in the middle to set up or trust.</p>
+        </article>
+        <article class="step" data-scene="1">
+          <span class="step-num">02</span>
+          <h3>Bring whatever you have</h3>
+          <p>A laptop running Ollama serves 8B models. A phone serves its own small model. A tablet with nothing can still ask the mesh, or pull down a small model in one tap. No device is left out.</p>
+        </article>
+        <article class="step" data-scene="2">
+          <span class="step-num">03</span>
+          <h3>The best node answers</h3>
+          <p>Each question goes to the device that can answer it best: the strongest model, the shortest hop, the least busy, and only where its data is allowed to go.</p>
+        </article>
+        <article class="step" data-scene="3">
+          <span class="step-num">04</span>
+          <h3>It heals itself</h3>
+          <p>If a node stops answering, the same request moves on to the next one. After repeated failures the mesh stops sending it work, and lets it back in when it recovers. You get an answer, not an error.</p>
+        </article>
+        <article class="step" data-scene="4">
+          <span class="step-num">05</span>
+          <h3>Context travels with the question</h3>
+          <p>An answer can draw on what any node knows: a document library, a database, a live sensor. Every fact says where it came from.</p>
+        </article>
+      </div>
+
+      <div class="stage-wrap">
+        <div class="stage" id="stage">
+          <!-- 0 · join -->
+          <div class="scene" data-scene="0">
+            <svg class="join-graph" viewBox="0 0 420 300" aria-hidden="true">
+              <g class="j-links">
+                <line x1="90" y1="80" x2="230" y2="60" /><line x1="230" y1="60" x2="330" y2="150" /><line x1="90" y1="80" x2="140" y2="210" /><line x1="140" y1="210" x2="330" y2="150" /><line x1="230" y1="60" x2="140" y2="210" />
+              </g>
+              <g class="j-new-links">
+                <line x1="250" y1="250" x2="330" y2="150" style="--d:0" /><line x1="250" y1="250" x2="140" y2="210" style="--d:1" /><line x1="250" y1="250" x2="230" y2="60" style="--d:2" />
+              </g>
+              <g class="j-nodes">
+                <circle cx="90" cy="80" r="14" /><text x="90" y="112">laptop</text>
+                <circle cx="230" cy="60" r="16" /><text x="230" y="36">workstation</text>
+                <circle cx="330" cy="150" r="12" /><text x="370" y="154">phone</text>
+                <circle cx="140" cy="210" r="12" /><text x="96" y="242">mac mini</text>
+              </g>
+              <g class="j-new"><circle cx="250" cy="250" r="14" /><text x="250" y="286">your tablet</text></g>
+            </svg>
+            <div class="code-pill mono"><span>Pair code</span><b>482</b><b>913</b><em class="joined">✓ joined</em></div>
+          </div>
+          <!-- 1 · bring anything -->
+          <div class="scene" data-scene="1">
+            <div class="bring">
+              <div class="bring-card" style="--d:0"><span class="dev">🖥️</span><div><b>Workstation</b><span class="mono">ollama · qwen3 14B</span></div><span class="tier"><i></i><i></i><i></i></span></div>
+              <div class="bring-card" style="--d:1"><span class="dev">💻</span><div><b>Laptop</b><span class="mono">ollama · llama3.1 8B</span></div><span class="tier"><i></i><i></i><i class="off"></i></span></div>
+              <div class="bring-card" style="--d:2"><span class="dev">📱</span><div><b>Phone</b><span class="mono">on-device · gemma3 1B</span></div><span class="tier"><i></i><i class="off"></i><i class="off"></i></span></div>
+              <div class="bring-card dl" style="--d:3"><span class="dev">📟</span><div><b>Tablet</b><span class="mono"><span class="dl-from">no model · downloading gemma3 1B</span><span class="dl-to">gemma3 1B · ready</span></span><span class="bar"><span></span></span></div><span class="tier"><i class="late"></i><i class="off"></i><i class="off"></i></span></div>
+            </div>
+          </div>
+          <!-- 2 · routing -->
+          <div class="scene" data-scene="2">
+            <div class="bubble q wide">Draft the shift handover from tonight's line logs.</div>
+            <div class="plan">
+              <div class="plan-head mono"><span>candidate</span><span>score</span></div>
+              <div class="plan-row win" style="--d:0;--w:92%"><span>workstation · qwen3 14B</span><span class="sbar"><span></span></span></div>
+              <div class="plan-row" style="--d:1;--w:71%"><span>laptop · llama3.1 8B</span><span class="sbar"><span></span></span></div>
+              <div class="plan-row" style="--d:2;--w:34%"><span>phone · gemma3 1B</span><span class="sbar"><span></span></span></div>
+              <div class="plan-row rej" style="--d:3"><span>cloud · gpt</span><span class="mono why">blocked: privacy is "mesh"</span></div>
+            </div>
+            <div class="chosen mono">→ routed to <b>workstation</b>, 1 hop, idle</div>
+          </div>
+          <!-- 3 · self-healing -->
+          <div class="scene" data-scene="3">
+            <div class="heal-strip">
+              <span class="hn dead">workstation</span><span class="hn ok">laptop</span><span class="hn">phone</span><span class="hn">mac mini</span>
+            </div>
+            <div class="log mono">
+              <p style="--d:0"><span class="t">09:14:02</span> → workstation · qwen3 14B</p>
+              <p class="bad" style="--d:1"><span class="t">09:14:07</span> ✕ workstation timed out</p>
+              <p style="--d:2"><span class="t">09:14:07</span> → laptop · llama3.1 8B</p>
+              <p class="good" style="--d:3"><span class="t">09:14:09</span> ✓ served by laptop in 2.4 s</p>
+              <p class="warn" style="--d:4"><span class="t">09:15:30</span> ◌ workstation paused after 3 failures</p>
+              <p class="good" style="--d:5"><span class="t">09:21:12</span> ✓ workstation back, taking work again</p>
+            </div>
+          </div>
+          <!-- 4 · context -->
+          <div class="scene" data-scene="4">
+            <div class="ctx">
+              <div class="src" style="--d:0"><span>📄</span><div><b>press-4-manual.pdf</b><small>on laptop</small></div></div>
+              <div class="src" style="--d:1"><span>🗄️</span><div><b>plant_db.downtime</b><small>on plant server</small></div></div>
+              <div class="src" style="--d:2"><span>🌡️</span><div><b>press 4 · oil temp</b><small>live, on floor hub</small></div></div>
+            </div>
+            <div class="converge" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="bubble a">Press 4 stopped 3 times this week, each time with oil above 60 °C, the manual's limit. <span class="cite">[1] manual p.41</span> <span class="cite">[2] plant_db</span> <span class="cite">[3] sensor</span></div>
+          </div>
+        </div>
+        <div class="stage-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Numbers ---------------------------------------------------------------->
+  <section class="numbers">
+    <div class="num reveal"><span class="big" data-count="0">0</span><p>servers or clusters to set up before you start</p></div>
+    <div class="num reveal"><span class="big" data-count="6">0</span><p>digits to add a device to the mesh</p></div>
+    <div class="num reveal"><span class="big" data-count="3">0</span><p>privacy levels on every request: device, mesh, cloud</p></div>
+    <div class="num reveal"><span class="big" data-count="1">0</span><p>engine to install, Ollama, and phones use the model they already have</p></div>
+  </section>
+
+  <!-- Playground --------------------------------------------------------------->
+  <section class="playground" id="playground">
+    <div class="pg-head reveal">
+      <p class="eyebrow">Live simulation</p>
+      <h2>Pull the plug. <span class="grad">It keeps answering.</span></h2>
+      <p>Click any device to take it offline, and watch its questions find another route. Add a device and see it pick up work. Phones fall back to their own model when nothing else is left.</p>
+    </div>
+    <div class="pg reveal">
+      <div class="pg-stage">
+        <svg id="pg" viewBox="0 0 800 480" role="img" aria-label="A simulated mesh of devices passing questions and answers. Click a device to take it offline.">
+          <g id="pg-links"></g>
+          <g id="pg-packets"></g>
+          <g id="pg-nodes"></g>
+        </svg>
+        <p class="pg-hint mono">click a device to take it offline</p>
+      </div>
+      <aside class="pg-side">
+        <div class="pg-stats">
+          <div><span class="mono">answered</span><b id="st-ok">0</b></div>
+          <div><span class="mono">rerouted</span><b id="st-re">0</b></div>
+          <div><span class="mono">on-device</span><b id="st-local">0</b></div>
+        </div>
+        <div class="pg-legend mono"><span><i class="lg q"></i>question</span><span><i class="lg a"></i>answer</span><span><i class="lg r"></i>rerouted</span></div>
+        <ol class="pg-log mono" id="pg-log" aria-live="polite"></ol>
+        <div class="pg-btns">
+          <button class="btn btn-ghost" id="pg-add" type="button">+ Add a device</button>
+          <button class="btn btn-ghost" id="pg-reset" type="button">Reset</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Use cases ------------------------------------------------------------------>
+  <section class="uses" id="uses">
+    <div class="uses-head reveal">
+      <p class="eyebrow">Use cases</p>
+      <h2>One mesh. <span class="grad">Every kind of question.</span></h2>
+    </div>
+    <div class="tabs reveal" role="tablist" aria-label="Use cases">
+      <button role="tab" aria-selected="true" data-tab="0">Ask your data</button>
+      <button role="tab" aria-selected="false" data-tab="1">Ward rounds</button>
+      <button role="tab" aria-selected="false" data-tab="2">Factory floor</button>
+      <button role="tab" aria-selected="false" data-tab="3">Your library</button>
+      <button role="tab" aria-selected="false" data-tab="4">Agents &amp; automations</button>
+      <span class="tab-progress" aria-hidden="true"></span>
+    </div>
+    <div class="panels reveal">
+      <!-- 0 · data -->
+      <article class="panel on" role="tabpanel" data-panel="0">
+        <div class="panel-copy">
+          <p class="eyebrow">Manufacturing analytics</p>
+          <h3>Ask a database a question. Get a chart back.</h3>
+          <p>Connect a node to a database, a spreadsheet or a CSV export. Anyone in the mesh can ask about it in plain words, and the strongest model nearby writes the query and draws the answer.</p>
+          <ul class="checks">
+            <li>The query runs where the data lives</li>
+            <li>Rows never leave the plant's mesh</li>
+            <li>Shows the query, so anyone can check it</li>
+          </ul>
+        </div>
+        <div class="panel-vis">
+          <div class="viz">
+            <div class="bubble q wide">Which line lost the most time to downtime last week?</div>
+            <div class="sql mono"><span class="k">SELECT</span> line, <span class="k">SUM</span>(minutes)/60 <span class="k">AS</span> hours <span class="k">FROM</span> downtime <span class="k">WHERE</span> week = 47 <span class="k">GROUP BY</span> line</div>
+            <div class="bars">
+              <div class="b" style="--h:38%"><span>4.1</span><i>Line 1</i></div>
+              <div class="b" style="--h:55%"><span>6.0</span><i>Line 2</i></div>
+              <div class="b hot" style="--h:100%"><span>11.2</span><i>Line 3</i></div>
+              <div class="b" style="--h:24%"><span>2.6</span><i>Line 4</i></div>
+              <div class="b" style="--h:47%"><span>5.2</span><i>Line 5</i></div>
+            </div>
+            <p class="viz-note">Line 3 lost 11.2 hours, 7 of them to the filler jam on Tuesday. <span class="cite">plant_db</span></p>
+            <p class="served mono">served by workstation · qwen3 14B · data on plant server</p>
+          </div>
+        </div>
+      </article>
+      <!-- 1 · healthcare -->
+      <article class="panel" role="tabpanel" data-panel="1">
+        <div class="panel-copy">
+          <p class="eyebrow">Healthcare</p>
+          <h3>A tablet with no model, a summary in seconds.</h3>
+          <p>A ward tablet can't run a model, but the workstation at the nurses' station can. The tablet asks, the station answers, and the patient's chart never leaves the ward.</p>
+          <ul class="checks">
+            <li>Privacy level "mesh": paired ward devices only</li>
+            <li>Every number links back to the chart</li>
+            <li>A draft for the nurse to check, never a decision</li>
+          </ul>
+        </div>
+        <div class="panel-vis">
+          <div class="viz">
+            <div class="bubble q wide">Summarize bed 12 overnight.</div>
+            <svg class="vitals" viewBox="0 0 400 150" aria-hidden="true">
+              <text x="0" y="14">heart rate</text>
+              <path class="v hr" d="M0 40 L30 34 L60 30 L90 28 L120 32 L150 46 L180 56 L210 60 L240 62 L270 61 L300 63 L330 62 L360 64 L400 63" />
+              <text x="0" y="96">SpO₂</text>
+              <path class="v sp" d="M0 110 L40 111 L80 110 L120 112 L160 111 L190 112 L210 134 L232 133 L250 113 L290 112 L330 111 L370 110 L400 111" />
+              <circle class="dip" cx="221" cy="134" r="5" />
+              <text class="ax" x="0" y="148">22:00</text><text class="ax" x="180" y="148">02:00</text><text class="ax" x="360" y="148">06:00</text>
+            </svg>
+            <p class="viz-note">Heart rate settled from 112 to 88 after 02:00. SpO₂ dipped to 91% at 03:40 for 6 minutes and recovered without intervention. No new medication charted. <span class="cite">chart · bed 12</span></p>
+            <p class="served mono">asked by ward tablet · served by nurses' station · llama3.1 8B</p>
+          </div>
+        </div>
+      </article>
+      <!-- 2 · factory floor -->
+      <article class="panel" role="tabpanel" data-panel="2">
+        <div class="panel-copy">
+          <p class="eyebrow">Equipment &amp; sensors</p>
+          <h3>Machines watched against their own manuals.</h3>
+          <p>The mesh reads a machine's manual, finds the limits it states, and checks every number against the sentence it came from. Tie a limit to a live sensor, and when a reading drifts past it, every paired phone hears about it, with the manual's own words.</p>
+          <ul class="checks">
+            <li>Home Assistant, Bluetooth, or anything that posts a number</li>
+            <li>Alerts arrive with the app closed, and escalate if nobody answers</li>
+            <li>Limits a model made up are thrown out, not used</li>
+          </ul>
+        </div>
+        <div class="panel-vis">
+          <div class="viz row">
+            <div class="thermo">
+              <div class="thermo-scale"><span>80</span><span class="limit-line">60 limit</span><span>40</span><span>20</span></div>
+              <div class="thermo-tube"><div class="thermo-fill"></div></div>
+              <div class="thermo-read mono"><span id="temp">41.0</span> °C</div>
+            </div>
+            <div class="phone"><div class="screen"><div class="alert-card fly"><b>Press 4 oil: 68 °C</b><small>Manual p.41: “Do not operate above 60 °C (140 °F).”</small></div></div></div>
+          </div>
+        </div>
+      </article>
+      <!-- 3 · library -->
+      <article class="panel" role="tabpanel" data-panel="3">
+        <div class="panel-copy">
+          <p class="eyebrow">Documents</p>
+          <h3>Add it on one device. Ask it from all of them.</h3>
+          <p>Drop in a PDF, a slide deck, a spreadsheet or a photo of a label. The library is copied to every paired device, so a phone on the floor can ask about a procedure saved on a laptop in the office.</p>
+          <ul class="checks">
+            <li>PDF, Word, slides, spreadsheets, web pages, photos</li>
+            <li>Offline devices catch up when they're back</li>
+            <li>Answers cite the passage they used</li>
+          </ul>
+        </div>
+        <div class="panel-vis">
+          <div class="viz">
+            <div class="doc">
+              <div class="doc-head"><span class="pill">lockout-sop.pdf</span><span class="muted">on laptop</span></div>
+              <p class="doc-line">Scope: all presses and conveyors on lines 1 to 5.</p>
+              <p class="doc-line hit" style="--d:0">Isolate every energy source and apply a personal lock before servicing.</p>
+              <p class="doc-line">Records are kept for three years.</p>
+              <p class="doc-line hit" style="--d:1">Bleed residual hydraulic pressure and confirm zero on the gauge.</p>
+              <div class="scan" aria-hidden="true"></div>
+            </div>
+            <div class="bubble a">Lock every energy source, then bleed the hydraulics until the gauge reads zero. <span class="cite">[1] lockout-sop.pdf</span></div>
+          </div>
+        </div>
+      </article>
+      <!-- 4 · automations -->
+      <article class="panel" role="tabpanel" data-panel="4">
+        <div class="panel-copy">
+          <p class="eyebrow">Agents &amp; automations</p>
+          <h3>Your assistants and workflows, on the mesh.</h3>
+          <p>Claude, Cursor and other assistants connect over MCP and use the mesh's models and knowledge as tools. Events go out as signed webhooks to n8n, Node-RED, Home Assistant or your own server, and keep retrying until they land.</p>
+          <ul class="checks">
+            <li>MCP server built into every node</li>
+            <li>HMAC-signed webhooks with delivery history</li>
+            <li>Stream tokens as they're generated</li>
+          </ul>
+        </div>
+        <div class="panel-vis">
+          <div class="orbit">
+            <div class="hub"><span>mesh</span></div>
+            <div class="ring r1"></div><div class="chips"><span class="chip" data-a="0" data-r="130" data-s="1">n8n</span><span class="chip" data-a="120" data-r="130" data-s="1">Home Assistant</span><span class="chip" data-a="240" data-r="130" data-s="1">Node-RED</span>
+            <span class="chip" data-a="60" data-r="200" data-s="-0.65">Claude · MCP</span><span class="chip" data-a="180" data-r="200" data-s="-0.65">Cursor · MCP</span><span class="chip" data-a="300" data-r="200" data-s="-0.65">Webhooks</span></div>
+            <div class="ring r2"></div>
+            <div class="packets" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Devices ---------------------------------------------------------------->
+  <section class="devices-sec" id="devices">
+    <div class="dev-head reveal">
+      <p class="eyebrow">Bring any device</p>
+      <h2>Every device counts, <span class="grad">big or small.</span></h2>
+    </div>
+    <div class="features">
+      <div class="card reveal tilt"><div class="icon">🖥️</div><span class="role mono">serves</span><h3>GPU workstation</h3><p>Takes the hardest questions: bigger models, longer documents, heavier queries.</p></div>
+      <div class="card reveal tilt"><div class="icon">💻</div><span class="role mono">serves</span><h3>Laptop with Ollama</h3><p>inferN finds Ollama by itself and offers its 7B to 14B models to the whole mesh.</p></div>
+      <div class="card reveal tilt"><div class="icon">📱</div><span class="role mono">serves + asks</span><h3>Phone</h3><p>Answers small questions with its own model, hands big ones to the mesh, and keeps working offline.</p></div>
+      <div class="card reveal tilt"><div class="icon">📟</div><span class="role mono">asks</span><h3>Tablet with no model</h3><p>Asks the mesh like any other device, or downloads a small model in one tap and starts serving too.</p></div>
+      <div class="card reveal tilt"><div class="icon">🗄️</div><span class="role mono">shares context</span><h3>Server with data</h3><p>Shares a database, files or sensors, so any question anywhere in the mesh can use them.</p></div>
+      <div class="card reveal tilt"><div class="icon">🔐</div><span class="role mono">trusted</span><h3>Paired, not exposed</h3><p>Seeing a device on the network grants nothing. Only a paired device can send work or read the library.</p></div>
+    </div>
+  </section>
+
+  <!-- Demo -------------------------------------------------------------------->
+  <section class="demo" id="demo">
+    <div class="demo-head reveal">
+      <p class="eyebrow">Real devices, no edits to what happened</p>
+      <h2>A phone borrows a laptop's model, <span class="grad">over plain Wi-Fi.</span></h2>
+    </div>
+    <div class="video-frame reveal tilt">
+      <video src="/media/demo.mp4" poster="/media/poster.jpg" controls preload="metadata" playsinline></video>
+    </div>
+  </section>
+
+  <!-- API ------------------------------------------------------------>
+  <section class="connect" id="connect">
+    <div class="connect-copy reveal">
+      <p class="eyebrow">One API for the whole mesh</p>
+      <h2>Ask any node. <span class="grad">See the route it took.</span></h2>
+      <p>Send a question to any device. It plans a route, keeps to the privacy level you set, and tells you which device answered and everything it tried on the way.</p>
+      <ul class="checks">
+        <li>Pick a strategy: this device first, or the most capable model</li>
+        <li>Stream tokens as they arrive</li>
+        <li>The same mesh over MCP for AI assistants</li>
+      </ul>
+    </div>
+    <pre class="code reveal tilt" aria-label="Example inference request and response"><span class="c">POST /infer</span>
+{
+  <span class="k">"prompt"</span>: <span class="s">"Draft the shift handover"</span>,
+  <span class="k">"privacy"</span>: <span class="s">"mesh"</span>,
+  <span class="k">"strategy"</span>: <span class="s">"most_capable"</span>
+}
+
+<span class="c">200 OK</span>
+{
+  <span class="k">"served_by"</span>: { <span class="k">"node_name"</span>: <span class="s">"laptop"</span>, <span class="k">"model"</span>: <span class="s">"llama3.1:8b"</span> },
+  <span class="k">"latency_ms"</span>: 2410,
+  <span class="k">"route"</span>: [
+    { <span class="k">"node_name"</span>: <span class="s">"workstation"</span>, <span class="k">"outcome"</span>: <span class="r">"timed out"</span> },
+    { <span class="k">"node_name"</span>: <span class="s">"laptop"</span>, <span class="k">"outcome"</span>: <span class="s">"served"</span> }
+  ]
+}</pre>
+  </section>
+
+  <!-- Privacy ------------------------------------------------------------------>
+  <section class="private" id="private">
+    <div class="rings reveal" aria-hidden="true">
+      <svg viewBox="0 0 240 240"><defs><linearGradient id="sg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#8fb3ff"/><stop offset="1" stop-color="#5ef0c8"/></linearGradient></defs>
+        <circle class="rg r-cloud" cx="120" cy="120" r="110" />
+        <circle class="rg r-mesh" cx="120" cy="120" r="74" stroke="url(#sg)" />
+        <circle class="rg r-dev" cx="120" cy="120" r="36" stroke="url(#sg)" />
+        <text x="120" y="124">device</text><text x="120" y="62">mesh</text><text x="120" y="24">cloud · off</text>
+      </svg>
+    </div>
+    <div class="reveal">
+      <p class="eyebrow">Private by default</p>
+      <h2>Your data decides <span class="grad">how far it goes.</span></h2>
+      <p>Every request carries a privacy level. <b>Device</b> keeps it on the device that asked. <b>Mesh</b> lets it reach devices you've paired, and nothing else. <b>Cloud</b> stays off unless you switch it on, and when it's used, the answer says so.</p>
+    </div>
+  </section>
+
+  <section class="final">
+    <h2 class="reveal">AI for every device <span class="grad">you already own.</span></h2>
+    <div class="cta reveal">
+      <a class="btn btn-primary magnetic" href="#playground"><span>Try to break it</span></a>
+      <a class="btn btn-ghost magnetic" href="#demo">Watch the demo</a>
+    </div>
+  </section>
+
+  <footer>
+    <span class="brand"><span class="brand-mark" aria-hidden="true"></span>inferN</span>
+    <span class="muted">One mesh of AI across every device.</span>
+    <span class="muted">© 2026 EEntropy Systems</span>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
