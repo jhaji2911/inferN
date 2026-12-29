@@ -26,7 +26,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": ["app", "dmg"],
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "android": {
       "minSdkVersion": 26
     }

@@ -1,0 +1,10 @@
+.assetsignore
+.dockerignore
+.gitignore
+.wrangler
+node_modules
+Dockerfile
+fly.toml
+nginx.conf
+wrangler.jsonc
+worker.js

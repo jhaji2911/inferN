@@ -16,7 +16,7 @@ import android.os.PowerManager
 /**
  * Keeps the app's process, and so this phone's node, running while the app is
  * in the background: Android freezes or ends apps it thinks are idle, and then
- * alerts and questions from paired devices would not arrive. Shows a quiet
+ * questions from paired devices would not be answered. Shows a quiet
  * "inferN is on" notification for as long as it runs.
  */
 class KeepAliveService : Service() {
@@ -29,7 +29,7 @@ class KeepAliveService : Service() {
         Notifications.ensureChannels(this)
         val notification = Notifications.builder(this, Notifications.RUNNING)
             .setContentTitle("inferN is on")
-            .setContentText("Staying connected so alerts reach this phone.")
+            .setContentText("Staying connected to your paired devices.")
             .setOngoing(true)
             .setContentIntent(Notifications.openApp(this))
             .build()
@@ -39,7 +39,7 @@ class KeepAliveService : Service() {
             startForeground(Notifications.RUNNING_ID, notification)
         }
         holdLocks()
-        return START_STICKY
+        return START_NOT_STICKY // a restarted process would show "inferN is on" with no node running
     }
 
     /** Wi-Fi stays up and the CPU keeps answering paired devices with the screen off. */
@@ -67,7 +67,6 @@ class KeepAliveService : Service() {
 
 object Notifications {
     const val RUNNING = "running"
-    const val ALERTS = "alerts"
     const val RUNNING_ID = 1
 
     fun ensureChannels(context: Context) {
@@ -77,13 +76,6 @@ object Notifications {
             NotificationChannel(RUNNING, "Running in the background", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Shown while inferN keeps this phone connected."
                 setShowBadge(false)
-            }
-        )
-        manager.createNotificationChannel(
-            NotificationChannel(ALERTS, "Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "A watch needs someone: a fridge too warm, a sensor gone quiet."
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 700)
             }
         )
     }
@@ -98,27 +90,5 @@ object Notifications {
             ?.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             ?: Intent()
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
-
-    /** Notification ids from alert ids; 1 is the running notification. */
-    fun idFor(key: String): Int = (key.hashCode() and 0x7fffffff).coerceAtLeast(2)
-
-    fun alert(context: Context, key: String, title: String, body: String, critical: Boolean) {
-        ensureChannels(context)
-        val builder = builder(context, ALERTS)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setAutoCancel(true)
-            .setContentIntent(openApp(context))
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < 26) builder.setPriority(if (critical) Notification.PRIORITY_MAX else Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
-        if (critical) builder.setColor(0xFFD93636.toInt())
-        context.getSystemService(NotificationManager::class.java).notify(idFor(key), builder.build())
-    }
-
-    fun cancel(context: Context, key: String) {
-        context.getSystemService(NotificationManager::class.java).cancel(idFor(key))
     }
 }

@@ -9,7 +9,7 @@
   const canvas = document.getElementById("mesh");
   const ctx = canvas.getContext("2d");
   let W = 0, H = 0, dpr = 1, nodes = [], pulses = [], mouse = { x: -999, y: -999 };
-  const LABELS = ["workstation · qwen3 14B", "laptop · llama3.1 8B", "phone · gemma3 1B", "tablet", "mini pc · mistral 7B", "ward tablet", "plant server", "gpu box · qwen3 32B"];
+  const LABELS = ["workstation · qwen3 14B", "laptop · llama3.1 8B", "phone · Gemini Nano", "tablet", "mini pc · mistral 7B", "old phone", "mac mini", "gpu box · qwen3 32B"];
 
   function setup() {
     dpr = Math.min(devicePixelRatio || 1, 2);
@@ -114,18 +114,13 @@
   const steps = [...document.querySelectorAll(".step")];
   const scenes = [...document.querySelectorAll(".scene")];
   const dots = [...document.querySelectorAll(".stage-dots span")];
-  const download = document.querySelector(".bring-card.dl");
-  let current = -1, downloadTimer = null;
+  let current = -1;
   function show(i) {
     if (i === current) return;
     current = i;
     steps.forEach((s, k) => s.classList.toggle("active", k === i));
     scenes.forEach((s, k) => s.classList.toggle("on", k === i));
     dots.forEach((d, k) => d.classList.toggle("on", k === i));
-    // The tablet with no model finishes its download and joins as a server.
-    clearTimeout(downloadTimer);
-    download.classList.remove("done");
-    if (i === 1) downloadTimer = setTimeout(() => download.classList.add("done"), reduced ? 0 : 3500);
   }
   const stepIo = new IntersectionObserver((entries) => {
     for (const e of entries) if (e.isIntersecting) show(Number(e.target.dataset.scene));
@@ -148,13 +143,13 @@
     { name: "Workstation", ico: "🖥️", model: "qwen3 14B", tier: 3, at: [400, 96], tall: [200, 70] },
     { name: "Laptop", ico: "💻", model: "llama3.1 8B", tier: 2, at: [170, 186], tall: [76, 200] },
     { name: "Mini PC", ico: "📦", model: "mistral 7B", tier: 2, at: [630, 196], tall: [324, 200] },
-    { name: "Phone", ico: "📱", model: "gemma3 1B", tier: 1, at: [260, 372], tall: [96, 440], asks: true },
-    { name: "Ward tablet", ico: "📟", model: null, tier: 0, at: [540, 380], tall: [304, 440], asks: true },
-    { name: "Floor kiosk", ico: "🏭", model: null, tier: 0, at: [84, 336], tall: [200, 556], asks: true },
+    { name: "Phone", ico: "📱", model: "Gemini Nano", tier: 1, at: [260, 372], tall: [96, 440], asks: true },
+    { name: "Old phone", ico: "📱", model: null, tier: 0, at: [540, 380], tall: [304, 440], asks: true },
+    { name: "Tablet", ico: "📟", model: null, tier: 0, at: [84, 336], tall: [200, 556], asks: true },
   ];
   const EXTRA = [
     { name: "GPU box", ico: "⚡", model: "qwen3 32B", tier: 4, at: [706, 78], tall: [336, 66] },
-    { name: "Nurse station", ico: "🩺", model: "llama3.1 8B", tier: 2, at: [404, 262], tall: [200, 318] },
+    { name: "Mac mini", ico: "🖥️", model: "llama3.1 8B", tier: 2, at: [404, 262], tall: [200, 318] },
     { name: "Laptop 2", ico: "💻", model: "phi4 mini", tier: 1, at: [90, 76], tall: [64, 66], asks: true },
   ];
 
@@ -400,83 +395,6 @@
     pgVisible = e.isIntersecting;
     if (pgVisible && !was) { pgLast = 0; requestAnimationFrame(pgFrame); }
   }, { threshold: 0.1 }).observe(svg);
-
-  // ---- use cases: tabs that rotate until someone picks one -------------------
-  const tabs = [...document.querySelectorAll(".tabs button")];
-  const panels = [...document.querySelectorAll(".panel")];
-  const temp = document.getElementById("temp");
-  const TAB_MS = 9000;
-  let tab = 0, tabStart = 0, tabAuto = !reduced, tabsVisible = false, hoverPause = false, tempTimer = null;
-  function selectTab(i) {
-    tab = i; tabStart = performance.now();
-    tabs.forEach((t, k) => { t.setAttribute("aria-selected", String(k === i)); t.style.setProperty("--p", "0%"); });
-    panels.forEach((p) => p.classList.remove("on"));
-    void panels[i].offsetWidth; // restart the panel's animations
-    panels[i].classList.add("on");
-    clearInterval(tempTimer);
-    if (i === 2 && temp) {
-      // Press 4's oil climbs past the manual's limit as the alert goes out.
-      let v = 41;
-      temp.textContent = v.toFixed(1); temp.style.color = "";
-      tempTimer = setInterval(() => {
-        v = Math.min(68, v + 1.2);
-        temp.textContent = v.toFixed(1);
-        temp.style.color = v > 60 ? "var(--red)" : "";
-        if (v >= 68) clearInterval(tempTimer);
-      }, reduced ? 1 : 85);
-    }
-  }
-  tabs.forEach((t, i) => t.addEventListener("click", () => { tabAuto = false; tabs.forEach((b) => b.style.setProperty("--p", "0%")); selectTab(i); }));
-  const panelsEl = document.querySelector(".panels");
-  panelsEl.addEventListener("pointerenter", () => { hoverPause = true; });
-  panelsEl.addEventListener("pointerleave", () => { hoverPause = false; });
-  let lastTabFrame = performance.now();
-  function tabFrame(now) {
-    const dt = now - lastTabFrame; lastTabFrame = now;
-    if (tabAuto && tabsVisible) {
-      if (hoverPause) tabStart += dt;
-      const p = (now - tabStart) / TAB_MS;
-      if (p >= 1) selectTab((tab + 1) % tabs.length);
-      else tabs[tab].style.setProperty("--p", `${p * 100}%`);
-    }
-    requestAnimationFrame(tabFrame);
-  }
-  new IntersectionObserver(([e]) => {
-    const was = tabsVisible;
-    tabsVisible = e.isIntersecting;
-    if (tabsVisible && !was) selectTab(tab);
-  }, { threshold: 0.35 }).observe(panelsEl);
-  requestAnimationFrame(tabFrame);
-
-  // ---- automations: chips orbit the hub, staying upright ------------------
-  const chips = [...document.querySelectorAll(".chip")];
-  function spinChips(now) {
-    const t = reduced ? 0 : now / 1000;
-    for (const c of chips) {
-      const a = ((Number(c.dataset.a) + t * 14 * Number(c.dataset.s)) * Math.PI) / 180;
-      const r = Number(c.dataset.r);
-      c.style.transform = `translate(calc(-50% + ${Math.cos(a) * r}px), calc(-50% + ${Math.sin(a) * r}px))`;
-    }
-    if (!reduced) requestAnimationFrame(spinChips);
-  }
-  requestAnimationFrame(spinChips);
-
-  // ---- count-ups --------------------------------------------------------------
-  const countIo = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      const el = e.target, to = Number(el.dataset.count), suffix = el.dataset.suffix || "";
-      const start = performance.now(), dur = reduced ? 1 : 1600;
-      const tick = (now) => {
-        const p = Math.min(1, (now - start) / dur), eased = 1 - Math.pow(1 - p, 4);
-        el.textContent = Math.round(to * eased) + suffix;
-        if (p < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-      countIo.unobserve(el);
-    }
-  }, { threshold: 0.6 });
-  document.querySelectorAll("[data-count]").forEach((el) => countIo.observe(el));
 
   // ---- tilt and spotlight on cards ----------------------------------------
   if (!reduced && matchMedia("(pointer: fine)").matches) {

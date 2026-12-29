@@ -51,17 +51,17 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
         onChange={(next) => void toggle(next)}
         label={status.state === "starting" ? "Starting…" : status.state === "stopping" ? "Stopping…" : on ? "On" : external ? "On (started outside this app)" : "Off"}
         description={on
-          ? "This Mac serves its models, library and workflows to every paired device."
+          ? "This Mac serves its models and library to every paired device."
           : external
             ? "Another inferN server already owns this port, probably started from a terminal. Stop it there to control it here."
-            : "Turn on to serve this Mac's models, library and workflows to your devices."}
+            : "Turn on to serve this Mac's models and library to your devices."}
       />
 
       {(error || status.error) && <div className={`callout ${status.state === "running" ? "callout-warning" : "callout-error"}`} role="alert">{error ?? status.error}</div>}
 
       {status.state === "running" && (
         <div className="kv">
-          <span>Reachable at</span>
+          <span>Local API</span>
           <span className="stack" style={{ gap: 4 }}>
             {status.urls.map((url) => (
               <span key={url} className="row" style={{ gap: 6 }}>
@@ -72,7 +72,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
                 </button>
               </span>
             ))}
-            {status.urls.length === 0 && <span className="t-muted">this Mac only (no network address)</span>}
+            <span className="t-muted">this computer only; paired devices use the mesh port</span>
           </span>
           <span>Devices</span><span>{status.node_name} · port {status.mesh_port}</span>
           <span>Models</span><span>{OLLAMA[status.ollama]}</span>

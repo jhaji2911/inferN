@@ -3,12 +3,9 @@ name = "aetherion-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "HTTP server exposing the Aetherion cell to LAN endpoints."
+description = "The inferN server: one mesh node and its local control API."
 
 [dependencies]
-aetherion-cell = { path = "../cell" }
-aetherion-event = { path = "../event" }
-aetherion-infer = { path = "../infer" }
 aetherion-mesh = { path = "../mesh" }
 axum = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type Snapshot,
+  IS_ANDROID,
   mesh,
   type ContextItem,
   type InferRequest,
@@ -12,7 +14,6 @@ import {
 import { useMesh, useTick } from "../lib/useMesh";
 import { Badge, Button, Segmented, Switch } from "../design/components";
 import { Icon } from "../design/icons";
-import { play } from "../lib/sound";
 import { haptic } from "../lib/haptics";
 import { ServerOffline } from "./ServerControl";
 import { Markdown } from "../design/Markdown";
@@ -48,20 +49,12 @@ const HISTORY_TURNS = 3;
 
 const PRIVACY: { value: Privacy; label: string; title: string }[] = [
   { value: "device", label: "This device", title: "The prompt never leaves this device" },
-  { value: "mesh", label: "My devices", title: "This device or your paired devices, never the cloud" },
-  { value: "cloud", label: "Cloud allowed", title: "Also allow cloud-backed providers" },
-];
-
-const LENGTH: { value: string; label: string }[] = [
-  { value: "256", label: "Brief" },
-  { value: "768", label: "Standard" },
-  { value: "2048", label: "Detailed" },
+  { value: "mesh", label: "My devices", title: "This device or your paired devices" },
 ];
 
 const EXAMPLES = [
-  "Summarise what my sources say about cold-chain temperature limits.",
-  "What should an operator check when irrigation pressure drops?",
-  "List the steps of the most recent procedure I added.",
+  "What do my documents cover?",
+  "Summarise the document I added last.",
 ];
 
 const CONFIDENCE_LABEL = { high: "High confidence", medium: "Medium confidence", low: "Low confidence", none: "Not from your sources" } as const;
@@ -181,12 +174,11 @@ function TurnView({ turn, now, onRetry }: { turn: Turn; now: number; onRetry: ()
 
         <div className="meta-row">
           {turn.servedBy && (
-            <Badge tone={turn.servedBy.locality === "cloud" ? "warning" : "success"}>
+            <Badge tone="success">
               <Icon name={turn.servedBy.remote ? "mesh" : "bolt"} small />
               {turn.servedBy.node_name} · {turn.servedBy.model}
             </Badge>
           )}
-          {turn.servedBy?.locality === "cloud" && <span>answered in the cloud</span>}
           {turn.firstTokenAt && <span title="Time to first token">first token {seconds(turn.firstTokenAt - turn.startedAt)}</span>}
           {rate && <span>{rate.toFixed(0)} tok/s</span>}
           <span>{working ? `${seconds(now - turn.startedAt)}…` : `total ${seconds(end - turn.startedAt)}`}</span>
@@ -207,6 +199,15 @@ function TurnView({ turn, now, onRetry }: { turn: Turn; now: number; onRetry: ()
   );
 }
 
+/** Why nothing can answer, and the one thing that would fix it. */
+function noModelHint(snapshot: Snapshot): string {
+  const away = snapshot.peers.filter((peer) => !peer.online).map((peer) => peer.name);
+  if (away.length) return `No model is ready: ${away.join(" and ")} can't be reached. Open inferN there, on the same network.`;
+  return IS_ANDROID
+    ? "No model is ready. Connect a computer that runs one on the Devices screen."
+    : "No model is ready. Install Ollama with a model on this Mac, or connect a device that shares one.";
+}
+
 export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { onOpenLibrary: () => void; askTarget?: string | null; onAskTargetUsed?: () => void }) {
   const { snapshot } = useMesh();
   const [turns, setTurns] = useState<Turn[]>(loadTurns);
@@ -214,13 +215,10 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [privacy, setPrivacy] = useState<Privacy>("mesh");
-  // On by default: a phone's small built-in model must not shadow a stronger
-  // one on a paired laptop. The router still falls back when that is offline.
-  const [capable, setCapable] = useState(true);
+  // The router tries the most capable model first, so a phone's small built-in
+  // model does not shadow a stronger one on a laptop.
   const [target, setTarget] = useState("auto");
   const [model, setModel] = useState("auto");
-  const [length, setLength] = useState("768");
-  const [reasoning, setReasoning] = useState(false);
   const [grounded, setGrounded] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -231,7 +229,6 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   useEffect(() => {
     if (!askTarget) return;
     setTarget(askTarget);
-    setShowSettings(true);
     onAskTargetUsed?.();
   }, [askTarget, onAskTargetUsed]);
 
@@ -261,13 +258,11 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   const available = local.length + peers.reduce((sum, peer) => sum + peer.providers.filter((p) => p.ready).length, 0);
   // The model "Automatic" resolves to depends on where the request will run.
   const targetPeer = peers.find((peer) => peer.node_id === target);
-  // What "most capable" will pick: the router never sends to the cloud unless privacy allows it.
   const strongest = [...local, ...peers.flatMap((peer) => peer.providers.filter((p) => p.ready))]
-    .filter((p) => privacy === "cloud" || p.locality !== "cloud")
     .sort((a, b) => b.tier - a.tier)[0];
   const defaultModel = targetPeer
     ? targetPeer.providers.find((provider) => provider.ready)?.models[0]
-    : capable && target === "auto"
+    : target === "auto"
       ? strongest?.models[0]
       : local[0]?.models[0] ?? peers[0]?.providers[0]?.models[0];
 
@@ -296,16 +291,15 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const strategy: Strategy = target !== "auto" ? { specific: target } : capable ? "most_capable" : "local_first";
+    const strategy: Strategy = target !== "auto" ? { specific: target } : "most_capable";
     const request: InferRequest = {
       prompt,
       query: question,
       retrieve: grounded,
       privacy,
       strategy,
-      reasoning,
       model: model === "auto" ? undefined : model,
-      max_output_tokens: Number(length),
+      max_output_tokens: 768,
     };
 
     const apply = (update: InferUpdate) => {
@@ -388,9 +382,8 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
 
   const summary = [
     PRIVACY.find((option) => option.value === privacy)?.label,
-    target === "auto" ? (capable ? "most capable" : "local first") : `on ${peers.find((p) => p.node_id === target)?.name ?? "this device"}`,
+    target === "auto" ? null : `on ${peers.find((p) => p.node_id === target)?.name ?? "this device"}`,
     model === "auto" ? defaultModel ?? "no model" : model,
-    reasoning ? "reasoning" : null,
     grounded ? null : "no sources",
   ].filter(Boolean).join(" · ");
 
@@ -405,7 +398,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           <div className="chat-empty">
             <h1 style={{ fontSize: 22 }}>Ask your devices</h1>
             <span className="t-muted">
-              Answers stream from the fastest eligible model on this device or a paired one, grounded in{" "}
+              Answers come from a model on this device or a paired one, using{" "}
               {sourceCount ? `${sourceCount} shared source${sourceCount === 1 ? "" : "s"}` : "your shared library"}.
             </span>
             {sourceCount === 0 && <Button variant="secondary" onClick={onOpenLibrary}><Icon name="plus" small /> Add sources</Button>}
@@ -426,7 +419,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
 
       {snapshot && !available && (
         <div className="callout callout-warning">
-          No model is ready. Install Ollama with a model on this Mac, or pair a device that shares one.
+          {noModelHint(snapshot)}
         </div>
       )}
       {!snapshot && <ServerOffline />}
@@ -439,7 +432,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           </div>
           <div className="field">
             <label htmlFor="target">Run on</label>
-            <select id="target" className="select" value={target} onChange={(event) => { play("switch"); setTarget(event.target.value); }}>
+            <select id="target" className="select" value={target} onChange={(event) => { setTarget(event.target.value); }}>
               <option value="auto">Automatic</option>
               {snapshot && local.length > 0 && <option value={snapshot.me.node_id}>{snapshot.me.name} (this device)</option>}
               {peers.map((peer) => <option key={peer.node_id} value={peer.node_id}>{peer.name}{peer.rtt_ms != null ? ` · ${peer.rtt_ms} ms` : ""}</option>)}
@@ -447,21 +440,13 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           </div>
           <div className="field">
             <label htmlFor="model">Model</label>
-            <select id="model" className="select" value={model} onChange={(event) => { play("switch"); setModel(event.target.value); }}>
+            <select id="model" className="select" value={model} onChange={(event) => { setModel(event.target.value); }}>
               <option value="auto">Automatic{defaultModel ? ` (${defaultModel})` : ""}</option>
               {models.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </div>
-          <div className="field">
-            <span className="label">Answer length</span>
-            <Segmented value={length} options={LENGTH} onChange={setLength} label="Answer length" />
-          </div>
           <Switch checked={grounded} onChange={setGrounded} label="Use shared sources"
             description="Look up your documents first, and answer from them." />
-          <Switch checked={capable} onChange={setCapable} disabled={target !== "auto"} label="Prefer most capable"
-            description="Pick the strongest model, even on another device." />
-          <Switch checked={reasoning} onChange={setReasoning} label="Reasoning"
-            description="Slower. Uses a thinking model when one is installed." />
         </div>
       )}
 
@@ -470,6 +455,8 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           value={input}
           rows={1}
           aria-label="Your question"
+          // The keyboard leaves no room for both on a phone.
+          onFocus={() => { if (IS_ANDROID) setShowSettings(false); }}
           placeholder={sourceCount ? "Ask about your sources…" : "Ask anything…"}
           onChange={(event) => {
             setInput(event.target.value);

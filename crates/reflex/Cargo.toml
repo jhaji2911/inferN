@@ -1,9 +1,0 @@
-[package]
-name = "aetherion-reflex"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "Aetherion endpoint reflex brain and simulated sensor."
-
-[dependencies]
-aetherion-event = { path = "../event" }

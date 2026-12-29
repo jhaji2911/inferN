@@ -1,13 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/event",
-    "crates/infer",
-    "crates/cell",
-    "crates/reflex",
-    "crates/demo",
     "crates/server",
-    "crates/client",
     "crates/mesh",
     "plugins/aetherion-device",
 ]

@@ -82,9 +82,9 @@ privacy level, and a strategy. The router (pure, unit-tested):
 5. orders survivors by strategy (`local_first` or `most_capable`) and tries them
    in order, failing over on error.
 
-Providers report a `Locality` (`on_device` or `cloud`). The Mac ships Ollama
-(on-device) and OpenCode (cloud). The Android app will ship AICore / Gemini Nano
-(on-device) through a Tauri plugin.
+Providers report a `Locality` (`on_device` or `cloud`). inferN ships only
+on-device ones: Ollama on a computer and AICore / Gemini Nano on Android. The
+`cloud` level exists in the protocol but no cloud provider is included.
 
 Every served and requested turn is appended to `data/mesh/mesh-audit.jsonl` with
 the prompt's SHA-256 only — the audit trail proves what ran where without
@@ -94,8 +94,7 @@ retaining prompt content.
 
 - `POST /mesh/infer/stream` is a Server-Sent Events endpoint. It emits started,
   candidate count, route attempt, token, final outcome, and failure events.
-  Ollama streams answer tokens; providers without token streaming (AICore,
-  OpenCode) still report their attempt immediately and the final outcome.
+  Ollama streams answer tokens; providers without token streaming (AICore) still report their attempt immediately and the final outcome.
 - `GET /mesh/events` streams mesh topology changes (pairing, peers online or
   offline, discovery). Clients keep a polling fallback.
 - Requests carry `reasoning: false` by default. The cell's default Ollama model
@@ -157,47 +156,18 @@ lists the waiting `pair_requests` so every screen can show "X wants to connect".
 ## MCP for agent hosts
 
 Every node serves a Model Context Protocol server at `/mcp` (the cell at
-`/mesh/mcp`), so any agent host — Claude, an IDE, Home Assistant's MCP client,
-n8n — can use the mesh without a custom integration. It speaks Streamable
+`/mesh/mcp`), so any agent host — Claude, an IDE — can use the mesh without a custom integration. It speaks Streamable
 HTTP and answers each POST with plain JSON; it keeps no session, so `GET` is
 refused. Tools:
 
 - `ask` — infer through the mesh (most capable eligible model, privacy `mesh`
   unless given; `node_id` or `model` pin it), grounded in the library.
-- `search_library`, `list_sources`, `add_note`, `find_limits` — the replicated library; a note
+- `search_library`, `list_sources`, `add_note` — the replicated library; a note
   replicates to every paired device like any other source.
-- `mesh_status`, `list_devices`, `list_alerts` — read-only views of the cell.
+- `mesh_status` — this node, its paired devices and their models.
 
-Equipment actions are not exposed yet. Like the rest of the control API the
-endpoint is unauthenticated, so only reachable hosts on the local network can
-use it.
-
-## Workflows
-
-A workflow is JSON with typed inputs, ordered steps and an output map, run with
-`POST /workflows/{id}/run {inputs, fresh?}`.
-
-- **Steps** — `rules` (first matching rule sets the outputs; no model),
-  `retrieve` (passages from the library), `llm` (a JSON Schema the reply must
-  satisfy). Any step can carry a `when` condition. `{{path}}` reads an input or
-  an earlier step, keeping its type when it is the whole value.
-- **Deterministic parts** — inputs are validated and coerced before anything
-  runs; rules are data lookups; model calls use temperature 0 and a fixed seed,
-  with Ollama constrained decoding (`format`) and a validator that rejects and
-  retries any reply that breaks the schema or switches writing system. A reply
-  is never returned unless it conforms.
-- **Replay** — a run is keyed by a digest of the workflow, the normalised
-  inputs and, for workflows that retrieve, the library. A repeated question
-  returns the recorded answer (`cached: true`); `fresh: true` generates again.
-  Regenerating is usually, not always, byte-identical: the first generation
-  after unrelated requests can differ slightly because of the model server's
-  prompt cache, so decisions should come from `rules` fields.
-- **Where** — built-in workflows ship in the binary; custom ones are stored per
-  device (`PUT /workflows/{id}`). Model steps use the most capable model that the
-  workflow's `privacy` allows (built-ins: `mesh`), so a phone hands them to a
-  desktop model. The audit trail records hashes, not inputs.
-
-Built-ins: `cold-chain-triage`, `equipment-fault-intake`, `document-abstract`.
+Like the rest of the control API the endpoint has no login, so it answers only
+on the device itself.
 
 ## Text recognition and photo vision
 
@@ -225,92 +195,10 @@ is in `me.checks`, the model gains `structured` (or a `failed the JSON check`
 constraint, visible to peers), and the router refuses any request with a
 `format` to a provider without `structured`. Models that could not be asked
 (busy, backgrounded) are retried after two minutes. `POST /providers/verify`
-runs it now. Document analysis and workflows therefore run on the most capable
-verified model in the mesh, which for a phone is usually a paired desktop.
+runs it now.
 
 On Android the app also asks the device for its real token limit
 (`getTokenLimit`) instead of assuming one, and sizes the prompt budget from it.
-
-## Starter pack and analysis
-
-`POST /knowledge/seed {pack}` installs written reference documents (cold chain,
-refrigeration, irrigation, lockout/tagout, incident reporting, glossary). They
-are authored text, not model output. `POST /knowledge/analyse` has the local
-model summarise each source (`document-abstract`) into a summary, topics, key
-terms and the questions it answers. The result is stored on the source,
-replicates with it, adds a summary passage to retrieval, and feeds
-`GET /knowledge/domains` (topic map and glossary).
-
-## Watches
-
-A watch is something a device keeps an eye on: a fridge display seen through
-a phone camera, or values a sensor posts. Each reading climbs a ladder, and
-stops at the first level that is sure:
-
-| Level | What runs | Cost |
-|---|---|---|
-| 0 Sense | The frame is read on the device (Apple Vision, ML Kit; the vision model if text gives no number). A jump no fridge can make is held as a misread until the next frame agrees. | ~0.3 s |
-| 1 Rules | Limits held for N minutes, a fast rise towards the limit, an unreadable display. Normal readings stop here. | 0 ms |
-| 2 Local model | The small model on this device judges the recent readings (checked JSON: ok, watch or alert). The rules' facts are stated for it, since small models misread a series. | 3–4 s |
-| 3 Escalate | On a breach, or if level 2 says alert, the watch's workflow (cold-chain triage) runs on the most capable device, against the site's procedures. | 7–20 s |
-| 4 People | An alert goes to every paired device with sound and haptics, repeats every 5 minutes, and clears everywhere when anyone acknowledges it. | — |
-
-The rules can always overrule the model: a breach escalates even if the
-local model is calm. After an acknowledgement the same watch raises no new
-alert for 30 minutes. A watch whose readings stop raises its own alert.
-
-Readings come from the Watch screen's camera mode (a frame every N seconds,
-read on that device) or `POST /mesh/watches/:id/reading {value, source}`,
-which is also how a sensor or plugin feeds one. Routes: `GET/POST
-/mesh/watches`, `DELETE /mesh/watches/:id`, `POST /mesh/watches/:id/frame`
-(image body), `GET /mesh/watches/alerts`, `POST
-/mesh/watches/alerts/:id/ack`. Alerts travel as sealed `Alert` and `AlertAck`
-ops, so only paired devices see them.
-
-## Equipment
-
-Equipment is what a node can sense and act on: a robot vacuum, a room's
-circuits, a pump on a line. Each device is a manifest:
-
-- **Attributes** are the variables it reports (number, on/off, text, or one of
-  a set of options). Each is fed by its driver (`push`), read from a URL on the
-  local network every interval (`http`, with a dot path into the JSON and an
-  optional bearer token), or by the built-in simulator.
-- **Controls** are what it accepts (a toggle, a choice, a number, an action).
-  Each goes to its driver's queue (`driver`), to a URL (`http`; `{value}` in
-  the body becomes the value as JSON, an empty body sends `{"value": …}`), or
-  to the simulator.
-
-Every control carries a permission: **allowed** runs when asked, **ask** waits
-in *Waiting for approval* until a person approves or denies it (a manifest's
-controls start here), and **blocked** never runs, even when confirmed. Values
-are checked against the manifest before anything happens, and every command
-and permission change is written to the audit log.
-
-A numeric attribute can feed a watch (Equipment → Watch), so its values climb
-the same ladder as a fridge display. A paired node sees each device's
-attributes, current values and controls with their permissions in the node's
-capabilities, but never its feeds, targets or tokens.
-
-Two simulated modules ship for showing the loop without hardware: a robot
-vacuum (drains its battery cleaning room by room, skips the room it is told to
-avoid, returns to charge) and room circuits (read-only power per room and the
-total load; switch a circuit off by hand to stand in for a power cut).
-
-A driver on any client registers its device and then talks to the node:
-
-| Route | Purpose |
-|---|---|
-| `GET /mesh/devices` | Devices with their values, and recent commands |
-| `GET /mesh/devices/modules` | Built-in modules |
-| `POST /mesh/devices` | Register a manifest, `{from_module, name?, zone?}`, or replace one (with `id`) |
-| `DELETE /mesh/devices/:id` | Remove a device and the watches it fed |
-| `POST /mesh/devices/:id/values` | `{values: {key: value}, source}` from the driver |
-| `GET /mesh/devices/:id/commands` | The driver collects its queued commands, once each |
-| `POST /mesh/devices/:id/controls/:key` | `{value, confirmed?, by?}`: run a control |
-| `POST /mesh/devices/:id/controls/:key/permission` | `{permission}` |
-| `POST /mesh/devices/:id/attributes/:key/watch` | `{min?, max?}`: start a watch |
-| `POST /mesh/devices/commands/:id/decide` | `{approve, by?}` for a command waiting for a person |
 
 ## Offline hotspot
 
@@ -349,7 +237,9 @@ at its address as usual.
 ## Ports and addresses
 
 The cell (port 8080) nests the mesh control API under `/mesh`. The mesh peer
-protocol listens on port 7777 and advertises that port over mDNS. Android
+protocol listens on port 7777 and advertises that port over mDNS. Control routes
+on either port answer only to the device itself (`local_only.rs`); other
+devices reach only `/amp/v1/*`. Android
 development reaches the laptop over `adb reverse tcp:8080 tcp:8080`; the mesh
 peer port is LAN-routed directly.
 

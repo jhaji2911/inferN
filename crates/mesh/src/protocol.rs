@@ -106,12 +106,6 @@ pub struct Capabilities {
     /// Fingerprint of this node's source library; peers pull when it differs.
     #[serde(default)]
     pub knowledge_digest: String,
-    /// What this node is watching, so every device can show it.
-    #[serde(default)]
-    pub watches: Vec<crate::watch::WatchSummary>,
-    /// The equipment this node can sense and act on, without its feeds or targets.
-    #[serde(default)]
-    pub devices: Vec<crate::device::DeviceSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,14 +133,14 @@ pub struct GenerateRequest {
     pub privacy: Privacy,
     #[serde(default)]
     pub origin: String,
-    /// Replaces the default assistant instructions (workflows set their own).
+    /// Replaces the default assistant instructions.
     #[serde(default)]
     pub system: Option<String>,
     /// A JSON Schema the answer must satisfy. Providers that support
     /// constrained decoding enforce it; the caller validates either way.
     #[serde(default)]
     pub format: Option<serde_json::Value>,
-    /// 0 makes decoding greedy, which workflows use for repeatable output.
+    /// 0 makes decoding greedy, for repeatable output.
     #[serde(default)]
     pub temperature: Option<f32>,
     #[serde(default)]
@@ -179,10 +173,6 @@ pub enum Op {
     Ocr { name: String, data: String },
     /// Describe a photo with a vision model (`data` is base64).
     Describe { name: String, data: String },
-    /// A watch on the sender raised (or updated) an alert for people.
-    Alert { alert: crate::watch::Alert },
-    /// Someone acknowledged an alert on the sender.
-    AlertAck { id: String, by: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

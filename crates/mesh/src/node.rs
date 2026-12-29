@@ -2,18 +2,12 @@
 //! privacy-gated inference routing. One `Node` runs identically on a Mac and
 //! inside the Android app.
 
-#[path = "node_watch.rs"]
-mod watching;
-#[path = "node_device.rs"]
-mod devices;
-#[path = "node_hooks.rs"]
-mod webhooks;
-
 use crate::{
     audit::{self, AuditLog},
     discovery::{self, Found},
     identity::Identity,
-    knowledge::{Abstraction, KnowledgeStore, LibraryStats, Term},
+    json_check,
+    knowledge::{KnowledgeStore, LibraryStats},
     ocr, vision,
     pairing::{self, PairFinishReq, PairFinishResp, PairStartReq, PairStartResp},
     protocol::*,
@@ -22,7 +16,6 @@ use crate::{
     seal::{self, Envelope, ReplayGuard},
     trust::{TrustStore, TrustedPeer},
     util::{b64, clean_label, now_ms},
-    workflow::{self, Env, LlmCall, Run, WorkflowStore},
 };
 use axum::{
     extract::{DefaultBodyLimit, FromRef, State},
@@ -65,9 +58,6 @@ pub struct NodeConfig {
     /// Serve this node's cloud-backed providers to paired peers that opt in.
     pub share_cloud_with_peers: bool,
     pub refresh_every: Duration,
-    /// An alert nobody has answered for this long is sent out again as
-    /// `alert.unacknowledged`, so a webhook can call someone.
-    pub escalate_after: Duration,
 }
 
 impl NodeConfig {
@@ -81,7 +71,6 @@ impl NodeConfig {
             discovery: true,
             share_cloud_with_peers: true,
             refresh_every: Duration::from_secs(8),
-            escalate_after: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -122,10 +111,6 @@ pub struct PeerView {
     pub ocr: Option<String>,
     /// Vision model this peer can run on photos, if any.
     pub vision: Option<String>,
-    /// What this peer is watching (as of its last capabilities).
-    pub watches: Vec<crate::watch::WatchSummary>,
-    /// The equipment this peer can sense and act on (as of its last capabilities).
-    pub devices: Vec<crate::device::DeviceSummary>,
     /// Whether the peer's source library matches this node's. `None` until known.
     pub knowledge_synced: Option<bool>,
 }
@@ -179,15 +164,6 @@ pub struct PairRequestView {
     pub ts: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct AnalysisStatus {
-    pub running: bool,
-    pub done: usize,
-    pub total: usize,
-    pub failed: usize,
-    pub last_error: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub me: SelfView,
@@ -196,8 +172,6 @@ pub struct Snapshot {
     pub events: Vec<Event>,
     pub knowledge: LibraryStats,
     pub pair_requests: Vec<PairRequestView>,
-    /// Open alerts, and ones acknowledged in the last ten minutes.
-    pub alerts: Vec<crate::watch::Alert>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -367,8 +341,6 @@ struct PeerState {
     knowledge_digest: Option<String>,
     ocr: Option<String>,
     vision: Option<String>,
-    watches: Vec<crate::watch::WatchSummary>,
-    devices: Vec<crate::device::DeviceSummary>,
 }
 
 pub struct Node {
@@ -386,13 +358,8 @@ pub struct Node {
     live_events: tokio::sync::broadcast::Sender<Event>,
     audit: AuditLog,
     knowledge: KnowledgeStore,
-    workflows: WorkflowStore,
-    watches: crate::watch::WatchStore,
-    devices: crate::device::DeviceStore,
-    hooks: Arc<crate::hooks::HookStore>,
     checks: Mutex<HashMap<String, ProviderCheck>>,
     verifying: Mutex<HashSet<String>>,
-    analysis: Mutex<AnalysisStatus>,
     pair_requests: Mutex<Vec<PairRequestView>>,
     last_pair_request: Mutex<Option<Instant>>,
     syncing: Mutex<HashSet<String>>,
@@ -444,13 +411,8 @@ impl Node {
         let node = Arc::new(Node {
             audit: AuditLog::new(cfg.data_dir.join("mesh-audit.jsonl")),
             knowledge: KnowledgeStore::open(cfg.data_dir.join("knowledge")),
-            workflows: WorkflowStore::open(cfg.data_dir.join("workflows")),
-            watches: crate::watch::WatchStore::open(cfg.data_dir.join("watches.json")),
-            devices: crate::device::DeviceStore::open(cfg.data_dir.join("devices.json")),
-            hooks: Arc::new(crate::hooks::HookStore::open(cfg.data_dir.join("hooks.json"))),
             checks: Mutex::new(HashMap::new()),
             verifying: Mutex::new(HashSet::new()),
-            analysis: Mutex::new(AnalysisStatus::default()),
             pair_requests: Mutex::new(Vec::new()),
             last_pair_request: Mutex::new(None),
             syncing: Mutex::new(HashSet::new()),
@@ -478,12 +440,16 @@ impl Node {
             let _ = tokio::task::spawn_blocking(move || n.refresh_local()).await;
         }
 
+        // Other devices reach only the peer routes. The controls on the same
+        // port are for this device's own window (the phone app uses them).
+        let controls = control_router::<Arc<Node>>()
+            .layer(axum::middleware::from_fn_with_state(false, crate::local_only::guard))
+            .layer(crate::local_only::cors());
         let app = peer_router()
-            .merge(control_router::<Arc<Node>>())
-            .layer(tower_http::cors::CorsLayer::permissive())
+            .merge(controls)
             .with_state(node.clone());
         let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
         });
         *node.server_task.lock().unwrap_or_else(|p| p.into_inner()) = Some(server);
 
@@ -510,10 +476,6 @@ impl Node {
                     n.refresh_peers();
                     n.prune_discovery();
                     n.verify_pending();
-                    n.check_watches();
-                    n.follow_up_alerts();
-                    n.check_devices();
-                    n.deliver_hooks();
                 })
                 .await;
             }
@@ -671,8 +633,8 @@ impl Node {
             };
             match provider.generate(&request) {
                 Ok(reply) => {
-                    let verdict = workflow::parse_json(&reply.text).and_then(|value: Value| {
-                        let problems = workflow::schema_errors(&schema, &value);
+                    let verdict = json_check::parse_json(&reply.text).and_then(|value: Value| {
+                        let problems = json_check::schema_errors(&schema, &value);
                         if !problems.is_empty() {
                             Err(problems.join("; "))
                         } else if value["count"] != json!(2) {
@@ -1098,8 +1060,6 @@ impl Node {
                         state.last_error = None;
                         state.ocr = capabilities.ocr;
                         state.vision = capabilities.vision;
-                        state.watches = capabilities.watches;
-                        state.devices = capabilities.devices;
                         state.providers = capabilities.providers;
                         if !capabilities.knowledge_digest.is_empty() {
                             state.knowledge_digest = Some(capabilities.knowledge_digest.clone());
@@ -1318,8 +1278,6 @@ impl Node {
                     paired_at: peer.paired_at,
                     ocr: state.ocr.clone(),
                     vision: state.vision.clone(),
-                    watches: state.watches.clone(),
-                    devices: state.devices.clone(),
                     knowledge_synced: state.knowledge_digest.as_ref().map(|digest| *digest == library.digest),
                 }
             })
@@ -1332,14 +1290,7 @@ impl Node {
         } else {
             Vec::new()
         };
-        let alerts = self
-            .watches
-            .alerts()
-            .into_iter()
-            .filter(|a| a.acked_at.map_or(true, |at| now.saturating_sub(at) < 600_000))
-            .take(10)
-            .collect();
-        Snapshot { me, nearby, peers, events, knowledge: library, pair_requests, alerts }
+        Snapshot { me, nearby, peers, events, knowledge: library, pair_requests }
     }
 
     // ---- inference -----------------------------------------------------------
@@ -1562,8 +1513,6 @@ impl Node {
                     ocr: ocr::engine().map(|engine| engine.label()),
                     vision: vision::engine(),
                     knowledge_digest: self.knowledge.digest(),
-                    watches: self.watches.summaries(),
-                    devices: self.devices.summaries(),
                 },
             },
             Op::Describe { name: _, data } => match ocr::decode(&data).and_then(|bytes| vision::describe(&bytes, None)) {
@@ -1583,8 +1532,6 @@ impl Node {
                 Reply::Pong
             }
             Op::Generate { request, provider_id } => self.serve_generate(peer, request, &provider_id),
-            Op::Alert { alert } => self.receive_alert(peer, alert),
-            Op::AlertAck { id, by } => self.receive_ack(&id, &by),
         }
     }
 
@@ -1661,147 +1608,9 @@ fn explain_no_candidates(rejected: &[Rejection], privacy: Privacy) -> String {
     text
 }
 
-// ---- workflows, analysis, OCR delegation, tap-to-connect ---------------------------
-
-struct NodeEnv {
-    node: Arc<Node>,
-    handle: tokio::runtime::Handle,
-}
-
-impl Env for NodeEnv {
-    fn retrieve(&self, query: &str, limit: usize) -> Vec<ContextItem> {
-        self.node.knowledge.search(query, limit)
-    }
-
-    fn generate(&self, call: &LlmCall) -> Result<(String, String), String> {
-        let request = InferRequest {
-            prompt: call.prompt.clone(),
-            context: vec![],
-            model: None,
-            max_output_tokens: Some(call.max_tokens),
-            reasoning: false,
-            system: Some(call.system.clone()),
-            format: Some(call.schema.clone()),
-            temperature: Some(0.0),
-            seed: Some(call.seed),
-            privacy: call.privacy,
-            // Constrained JSON output needs a capable model; a phone's own
-            // small model hands the step to a stronger paired one.
-            strategy: Strategy::MostCapable,
-            retrieve: false,
-            query: None,
-        };
-        match self.handle.block_on(self.node.infer(request)) {
-            Ok(outcome) => Ok((outcome.text, format!("{} · {}", outcome.served_by.node_name, outcome.served_by.model))),
-            Err(failure) => Err(failure.message),
-        }
-    }
-
-    fn library_digest(&self) -> String {
-        self.node.knowledge.digest()
-    }
-}
+// ---- OCR delegation, tap-to-connect ------------------------------------------------
 
 impl Node {
-    pub fn workflows(&self) -> &WorkflowStore {
-        &self.workflows
-    }
-
-    /// Run a workflow. An identical question (same workflow, inputs and
-    /// library) returns the recorded answer unless `fresh` is set.
-    pub async fn run_workflow(self: &Arc<Self>, id: &str, inputs: serde_json::Value, fresh: bool) -> Result<Run, String> {
-        let definition = self.workflows.get(id).ok_or("There is no workflow with that id.")?;
-        let normalized = definition.normalize_inputs(&inputs)?;
-        let digest = workflow::run_digest(&definition, &normalized, &self.knowledge.digest());
-        if !fresh {
-            if let Some(recorded) = self.workflows.recorded(&digest) {
-                return Ok(recorded);
-            }
-        }
-        let env = NodeEnv { node: self.clone(), handle: tokio::runtime::Handle::current() };
-        let to_run = definition.clone();
-        let run = tokio::task::spawn_blocking(move || workflow::run(&to_run, &inputs, &env)).await.map_err(|e| e.to_string())??;
-        self.workflows.record(&run);
-        // Inputs may be sensitive, so the trail keeps only hashes.
-        self.audit.append(&json!({
-            "ts": now_ms(),
-            "role": "workflow",
-            "workflow": run.workflow,
-            "version": run.version,
-            "digest": run.digest,
-            "output_hash": run.output_hash,
-            "took_ms": run.took_ms,
-        }));
-        self.emit("workflow", format!("Ran “{}” in {} ms", definition.name, run.took_ms));
-        Ok(run)
-    }
-
-    pub fn analysis_status(&self) -> AnalysisStatus {
-        self.analysis.lock().unwrap_or_else(|p| p.into_inner()).clone()
-    }
-
-    /// Have the local model summarise every source that has no analysis yet,
-    /// one at a time, in the background. Returns how many were queued.
-    pub fn analyse_library(self: &Arc<Self>, redo: bool) -> usize {
-        let ids = if redo { self.knowledge.live_ids() } else { self.knowledge.pending_abstraction() };
-        if ids.is_empty() {
-            return 0;
-        }
-        {
-            let mut status = self.analysis.lock().unwrap_or_else(|p| p.into_inner());
-            if status.running {
-                return 0;
-            }
-            *status = AnalysisStatus { running: true, total: ids.len(), ..Default::default() };
-        }
-        let node = self.clone();
-        let queued = ids.len();
-        tokio::spawn(async move {
-            #[derive(Deserialize)]
-            struct Out {
-                summary: String,
-                topics: Vec<String>,
-                terms: Vec<Term>,
-                questions: Vec<String>,
-            }
-            let mut in_a_row = 0;
-            for id in ids {
-                let Some(source) = node.knowledge.get(&id) else { continue };
-                let text: String = source.body.chars().take(9_000).collect();
-                let outcome = node.run_workflow("document-abstract", json!({ "title": source.title, "text": text }), false).await.and_then(|run| {
-                    let model = run.trace.last().and_then(|t| t.note.clone()).unwrap_or_default();
-                    let out: Out = serde_json::from_value(run.output).map_err(|e| e.to_string())?;
-                    Ok(Abstraction { summary: out.summary, topics: out.topics, terms: out.terms, questions: out.questions, model, generated_at: now_ms() })
-                });
-                let mut status = node.analysis.lock().unwrap_or_else(|p| p.into_inner());
-                match outcome {
-                    Ok(abstraction) => {
-                        drop(status);
-                        let _ = node.knowledge.set_abstraction(&id, abstraction);
-                        node.analysis.lock().unwrap_or_else(|p| p.into_inner()).done += 1;
-                        in_a_row = 0;
-                    }
-                    Err(error) => {
-                        status.failed += 1;
-                        status.last_error = Some(error);
-                        in_a_row += 1;
-                        // No model is answering; stop rather than fail every source.
-                        if in_a_row >= 2 {
-                            break;
-                        }
-                    }
-                }
-            }
-            let done = {
-                let mut status = node.analysis.lock().unwrap_or_else(|p| p.into_inner());
-                status.running = false;
-                status.done
-            };
-            node.knowledge_changed(format!("Analysed {done} source{}", if done == 1 { "" } else { "s" }));
-        });
-        queued
-    }
-
     /// Read an image or scanned PDF with this device's OCR engine, or ask a
     /// paired device that has one. Blocking.
     pub fn recognize_anywhere(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
@@ -1926,11 +1735,7 @@ where
         .route("/infer", post(h_infer::<S>))
         .route("/infer/stream", post(h_infer_stream::<S>))
         .nest("/knowledge", crate::knowledge_api::router::<S>())
-        .nest("/workflows", crate::workflow_api::router::<S>())
-        .nest("/watches", crate::watch_api::router::<S>())
-        .nest("/devices", crate::device_api::router::<S>())
         .nest("/mcp", crate::mcp_api::router::<S>())
-        .nest("/hooks", crate::hooks_api::router::<S>())
 }
 
 async fn h_events<S>(State(state): State<S>) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>>

@@ -8,15 +8,11 @@
 
 # Tauri
 /app/src-tauri/target
-/app/src-tauri/gen
+/app/src-tauri/gen/schemas
 
-# Android
-/android/.gradle
-/android/app/build
-/android/build
-/android/local.properties
-/app/android
-/app/src-tauri/gen/android
+# Android release signing
+keystore.properties
+*.jks
 
 # Tauri plugin generated artifacts
 plugins/*/android/build/
@@ -28,3 +24,4 @@ plugins/*/android/.tauri/
 
 # Built by app/src-tauri/build.rs
 /app/src-tauri/binaries
+/android

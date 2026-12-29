@@ -1,6 +1,6 @@
-//! Model Context Protocol server, so any agent host (Claude, an IDE, Home
-//! Assistant's MCP client, n8n…) can use this node: ask the mesh, search and
-//! add to the replicated library, and read devices, watches and alerts.
+//! Model Context Protocol server, so any agent host (Claude, an IDE, or
+//! another MCP client) can use this node: ask the mesh, and search and add to
+//! the replicated library.
 //!
 //! Streamable HTTP transport, answered with plain JSON: one POST carries one
 //! JSON-RPC message. The node keeps no per-session state, so there is no
@@ -59,15 +59,6 @@ fn tools() -> Value {
             }
         },
         {
-            "name": "find_limits",
-            "description": "The temperature and humidity limits a library source states (from list_sources), each with the sentence it came from. Numbers are checked against that sentence.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "source_id": { "type": "string" } },
-                "required": ["source_id"]
-            }
-        },
-        {
             "name": "list_sources",
             "description": "List the documents and notes in the library.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -75,16 +66,6 @@ fn tools() -> Value {
         {
             "name": "mesh_status",
             "description": "This node, its paired devices, which are online and the models each offers.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "list_devices",
-            "description": "Equipment this node can sense or act on, with current readings.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "list_alerts",
-            "description": "Alerts raised by watches, newest first.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
@@ -150,23 +131,13 @@ async fn call_tool(node: &Arc<Node>, name: &str, args: &Value) -> Result<Value, 
             Ok(match node.knowledge().put(title, "note", "note", &ingest::tidy(body), node.name()) {
                 Ok(source) => {
                     node.knowledge_changed(format!("Added note “{}”", source.title));
-                    node.publish("source.added", json!({ "source": source }));
                     text_result(json!({ "source": { "id": source.id, "title": source.title } }), false)
                 }
                 Err(e) => text_result(json!(e), true),
             })
         }
-        "find_limits" => {
-            let Some(id) = arg_str(args, "source_id") else { return missing("source_id") };
-            Ok(match node.suggest_limits(id).await {
-                Ok(limits) => text_result(json!({ "limits": limits }), false),
-                Err(e) => text_result(json!(e), true),
-            })
-        }
         "list_sources" => Ok(text_result(json!({ "sources": node.knowledge().list() }), false)),
         "mesh_status" => Ok(text_result(serde_json::to_value(node.snapshot()).unwrap_or_default(), false)),
-        "list_devices" => Ok(text_result(json!({ "devices": node.devices().list() }), false)),
-        "list_alerts" => Ok(text_result(json!({ "alerts": node.watches().alerts() }), false)),
         other => Err((-32602, format!("unknown tool: {other}"))),
     }
 }

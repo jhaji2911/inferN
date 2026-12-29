@@ -42,7 +42,7 @@ pub struct Status {
     /// stopped, starting, running, stopping, external (another process owns the port) or error.
     pub state: String,
     pub error: Option<String>,
-    /// Addresses other devices on the network can use.
+    /// Where programs on this machine reach the API.
     pub urls: Vec<String>,
     pub mesh_port: Option<u16>,
     pub node_name: Option<String>,
@@ -128,13 +128,8 @@ impl Server {
             (None, None) if inner.error.is_some() => "error".into(),
             _ => "stopped".into(),
         };
-        let urls = cell
-            .map(|cell| {
-                let mut hosts: Vec<String> = cell.node.local_addrs().into_iter().filter_map(|a| a.rsplit_once(':').map(|(ip, _)| ip.to_string())).collect();
-                hosts.dedup();
-                hosts.into_iter().map(|ip| format!("http://{ip}:{}", cell.addr.port())).collect()
-            })
-            .unwrap_or_default();
+        // Only this machine can use the API; other devices pair over the mesh port.
+        let urls = cell.map(|cell| vec![format!("http://{}", cell.addr)]).unwrap_or_default();
         let ollama = if !settings.manage_ollama && inner.ollama.is_none() {
             "off"
         } else if inner.ollama.is_some() {
@@ -210,15 +205,13 @@ impl Server {
         }
 
         let mut config = aetherion_server::CellConfig::new(data_dir(app, &settings));
-        config.addr = format!("0.0.0.0:{}", settings.port);
-        config.workdir = dirs_home().unwrap_or_else(|| config.data_dir.clone());
+        config.addr = format!("127.0.0.1:{}", settings.port);
         let result = aetherion_server::start(config).await;
 
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.phase = None;
         match result {
             Ok(cell) => {
-                spawn_sensor_scanner(std::sync::Arc::downgrade(&cell.node));
                 inner.cell = Some(cell);
                 inner.ollama = ollama_child;
                 inner.since = Some(now_ms());
@@ -270,10 +263,6 @@ impl Server {
         save_settings(app, &settings)?;
         Ok(self.status(app))
     }
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 /// Stopping Ollama properly. `ollama serve` runs each loaded model in a
@@ -406,29 +395,4 @@ mod ollama {
         let _ = child.wait();
     }
     pub fn stop_serving(_addr: &str) {}
-}
-
-/// Listens for Bluetooth thermometers while a watch reads one, or while
-/// someone is choosing a sensor, and hands what it hears to the node. Ends
-/// when the node stops.
-fn spawn_sensor_scanner(node: std::sync::Weak<aetherion_mesh::node::Node>) {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            let Some(n) = node.upgrade() else { break };
-            if n.is_stopped() {
-                break;
-            }
-            if !n.watches().wants_ble_scan(aetherion_mesh::util::now_ms()) {
-                continue;
-            }
-            drop(n);
-            let heard = aetherion_device::scan_adverts(Duration::from_secs(5)).await;
-            let Some(n) = node.upgrade() else { break };
-            if let Ok(list) = heard {
-                let adverts: Vec<aetherion_mesh::sensors::Advert> = list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
-                n.ingest_adverts(adverts).await;
-            }
-        }
-    });
 }
