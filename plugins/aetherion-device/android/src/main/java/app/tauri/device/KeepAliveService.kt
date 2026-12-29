@@ -39,7 +39,7 @@ class KeepAliveService : Service() {
             startForeground(Notifications.RUNNING_ID, notification)
         }
         holdLocks()
-        return START_STICKY
+        return START_NOT_STICKY // a restarted process would show "inferN is on" with no node running
     }
 
     /** Wi-Fi stays up and the CPU keeps answering paired devices with the screen off. */

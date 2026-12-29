@@ -118,7 +118,7 @@ function Radar({ snapshot, entries, onPick }: { snapshot: Snapshot; entries: Ent
 function CodeInput({ onComplete, disabled, label }: { onComplete: (code: string) => void; disabled: boolean; label: string }) {
   const [code, setCode] = useState("");
   return (
-    <input className="input codebox" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="······"
+    <input className="input codebox" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="······"
       value={code} disabled={disabled} aria-label={label}
       onChange={(event) => {
         const next = event.target.value.replace(/\D/g, "").slice(0, 6);

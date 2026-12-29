@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type Snapshot,
+  IS_ANDROID,
   mesh,
   type ContextItem,
   type InferRequest,
@@ -197,6 +199,15 @@ function TurnView({ turn, now, onRetry }: { turn: Turn; now: number; onRetry: ()
   );
 }
 
+/** Why nothing can answer, and the one thing that would fix it. */
+function noModelHint(snapshot: Snapshot): string {
+  const away = snapshot.peers.filter((peer) => !peer.online).map((peer) => peer.name);
+  if (away.length) return `No model is ready: ${away.join(" and ")} can't be reached. Open inferN there, on the same network.`;
+  return IS_ANDROID
+    ? "No model is ready. Connect a computer that runs one on the Devices screen."
+    : "No model is ready. Install Ollama with a model on this Mac, or connect a device that shares one.";
+}
+
 export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { onOpenLibrary: () => void; askTarget?: string | null; onAskTargetUsed?: () => void }) {
   const { snapshot } = useMesh();
   const [turns, setTurns] = useState<Turn[]>(loadTurns);
@@ -218,7 +229,6 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
   useEffect(() => {
     if (!askTarget) return;
     setTarget(askTarget);
-    setShowSettings(true);
     onAskTargetUsed?.();
   }, [askTarget, onAskTargetUsed]);
 
@@ -409,7 +419,7 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
 
       {snapshot && !available && (
         <div className="callout callout-warning">
-          No model is ready. Install Ollama with a model on this Mac, or pair a device that shares one.
+          {noModelHint(snapshot)}
         </div>
       )}
       {!snapshot && <ServerOffline />}
@@ -445,6 +455,8 @@ export function InferencePanel({ onOpenLibrary, askTarget, onAskTargetUsed }: { 
           value={input}
           rows={1}
           aria-label="Your question"
+          // The keyboard leaves no room for both on a phone.
+          onFocus={() => { if (IS_ANDROID) setShowSettings(false); }}
           placeholder={sourceCount ? "Ask about your sources…" : "Ask anything…"}
           onChange={(event) => {
             setInput(event.target.value);

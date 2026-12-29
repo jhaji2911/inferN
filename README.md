@@ -4,10 +4,9 @@
 devices you already own so they can share local AI models and one library of documents. Your
 phone asks, your laptop answers, and nothing leaves your devices.
 
-![A question asked on a Pixel 9, answered by a laptop on the same Wi-Fi](docs/media/phone-asks-laptop.gif)
+![A phone pairs with a laptop using a six-digit code, then asks about a lease stored on the laptop](docs/media/pair-and-ask.gif)
 
-*Recorded on a laptop running Ollama and a Pixel 9, before the app was simplified, so the screens
-now have fewer buttons.*
+*One take at double speed: a laptop running Ollama and the release APK in an Android emulator.*
 
 > **Status: early.** It works for 2–3 devices on one network with the app open. See
 > [Limits](#limits).
@@ -83,7 +82,8 @@ and it works with no internet at all.
 - A model is never split across devices.
 - Document search matches keywords (BM25), not meaning.
 - Ollama is the only model backend on a computer.
-- Tested on macOS and a Pixel 9. Windows, Linux and iOS are untested.
+- Tested on macOS and an Android emulator; an earlier version ran on a Pixel 9. Bluetooth pairing and
+  the offline hotspot have not been re-tested in this version. Windows, Linux and iOS are untested.
 - The control API has no login. It answers only on the device itself unless you open it.
 - No security audit. Don't rely on it for anything safety-critical.
 
