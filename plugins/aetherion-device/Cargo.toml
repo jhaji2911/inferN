@@ -1,6 +1,6 @@
 [package]
 name = "aetherion-device"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 edition = "2021"
 links = "aetherion-device"
 description = "Aetherion device plugin: AICore on Android, BLE pairing payloads."

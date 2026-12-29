@@ -4,6 +4,7 @@
 
 use crate::{
     audit::{self, AuditLog},
+    beacon,
     discovery::{self, Found},
     identity::Identity,
     json_check,
@@ -40,6 +41,8 @@ const MAX_PAIR_SESSIONS: usize = 8;
 const PAIR_SESSION_TTL: Duration = Duration::from_secs(30);
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(200);
 const FAILURE_MEMORY: Duration = Duration::from_secs(30);
+/// How long a nearby device can be silent before it is asked whether it is still there.
+const DISCOVERY_QUIET_MS: u64 = 45_000;
 /// Text packed into one replication reply before the requester asks again.
 const SYNC_BATCH_BYTES: usize = 2 * 1024 * 1024;
 /// Sealed envelopes carry inference prompts with retrieved context.
@@ -726,20 +729,69 @@ impl Node {
             },
             move |fullname| {
                 if let Some(node) = lost_ref.upgrade() {
-                    node.on_lost(&fullname);
+                    std::thread::spawn(move || node.on_lost(&fullname));
                 }
             },
         );
-        match result {
+        let mdns_error = match result {
             Ok(daemon) => {
                 *self.mdns.lock().unwrap_or_else(|p| p.into_inner()) = Some(daemon);
-                *self.discovery_status.lock().unwrap_or_else(|p| p.into_inner()) = "active".into();
+                None
             }
-            Err(e) => {
-                self.emit("warning", format!("Discovery unavailable: {e}"));
-                *self.discovery_status.lock().unwrap_or_else(|p| p.into_inner()) = format!("error: {e}");
+            Err(e) => Some(e),
+        };
+        let beacon_error = self.start_beacon().err();
+        // Either one is enough to find devices.
+        let status = match (mdns_error, beacon_error) {
+            (Some(mdns), Some(beacon)) => {
+                self.emit("warning", format!("Discovery unavailable: {mdns}; broadcast: {beacon}"));
+                format!("error: {mdns}")
+            }
+            _ => "active".into(),
+        };
+        *self.discovery_status.lock().unwrap_or_else(|p| p.into_inner()) = status;
+    }
+
+    /// Broadcast hellos, for networks that drop mDNS.
+    fn start_beacon(self: &Arc<Self>) -> std::io::Result<()> {
+        let socket = beacon::bind(std::net::Ipv4Addr::UNSPECIFIED, beacon::PORT)?;
+        let alive_ref = Arc::downgrade(self);
+        let found_ref = Arc::downgrade(self);
+        beacon::start(
+            socket,
+            self.id(),
+            &self.cfg.name,
+            self.port,
+            beacon::broadcast_targets,
+            move || alive_ref.upgrade().is_some_and(|node| !node.is_stopped()),
+            move |found| {
+                if let Some(node) = found_ref.upgrade() {
+                    node.on_hello(found);
+                }
+            },
+        )
+    }
+
+    /// A known device saying hello from the same address is simply still there.
+    /// Anything else goes through the same identity check as an mDNS record.
+    fn on_hello(&self, found: Found) {
+        {
+            let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(entry) = map.get_mut(&found.node_id_hint) {
+                if entry.verified && found.addrs.iter().all(|addr| entry.addrs.contains(addr)) {
+                    entry.last_seen = now_ms();
+                    return;
+                }
             }
         }
+        self.on_found(found);
+    }
+
+    /// Whether a device still answers with its own signed identity.
+    fn still_answers(entry: &Discovered) -> bool {
+        entry.addrs.iter().any(|addr| {
+            Self::fetch_descriptor(addr).is_ok_and(|sd| sd.verify() && sd.descriptor.node_id == entry.node_id)
+        })
     }
 
     fn fetch_descriptor(addr: &str) -> Result<SignedDescriptor, String> {
@@ -766,6 +818,9 @@ impl Node {
                 }
             }
         }
+        if found.must_verify && verified.is_none() {
+            return;
+        }
         let trusted = self.trust.lock().unwrap_or_else(|p| p.into_inner()).get(&found.node_id_hint).is_some();
         let now = now_ms();
         let (name, platform) = match &verified {
@@ -791,7 +846,9 @@ impl Node {
             entry.addrs = found.addrs.clone();
             entry.last_seen = now;
             entry.verified = verified.is_some();
-            entry.fullname = found.fullname.clone();
+            if !found.fullname.is_empty() {
+                entry.fullname = found.fullname.clone();
+            }
         }
         if trusted {
             if let Some(addr) = found.addrs.first() {
@@ -808,13 +865,32 @@ impl Node {
         }
     }
 
-    fn on_lost(&self, fullname: &str) {        let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
-        let id = map.iter().find(|(_, d)| d.fullname == fullname).map(|(id, _)| id.clone());
-        if let Some(id) = id {
-            if let Some(entry) = map.remove(&id) {
-                drop(map);
-                self.emit("nearby", format!("{} left the network", entry.name));
+    /// mDNS withdrew a device. Its record can also just expire on a network that
+    /// drops mDNS, so ask the device before taking it off the list.
+    fn on_lost(&self, fullname: &str) {
+        let entry = {
+            let map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+            map.values().find(|d| d.fullname == fullname).cloned()
+        };
+        if let Some(entry) = entry {
+            self.keep_or_drop(entry);
+        }
+    }
+
+    fn keep_or_drop(&self, entry: Discovered) {
+        let there = Self::still_answers(&entry);
+        let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+        if there {
+            if let Some(current) = map.get_mut(&entry.node_id) {
+                current.last_seen = now_ms();
             }
+            return;
+        }
+        // It may have said hello, perhaps from a new address, while we asked.
+        if map.get(&entry.node_id).is_some_and(|current| current.last_seen <= entry.last_seen) {
+            map.remove(&entry.node_id);
+            drop(map);
+            self.emit("nearby", format!("{} left the network", entry.name));
         }
     }
 
@@ -934,23 +1010,17 @@ impl Node {
         Ok(removed)
     }
 
-    /// Drop discovery entries that have not been re-announced recently. mDNS
-    /// never sends a goodbye when a peer is killed, so dead nodes would linger.
+    /// Check on devices not heard from recently and drop the ones that are gone.
+    /// A killed peer never says goodbye, so it would linger. But mDNS reports a
+    /// device once, not every time it is seen, so silence alone doesn't mean it left.
     fn prune_discovery(&self) {
         let now = now_ms();
-        let mut gone = Vec::new();
-        {
-            let mut map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
-            map.retain(|_, d| {
-                let fresh = now.saturating_sub(d.last_seen) < 90_000;
-                if !fresh {
-                    gone.push(d.name.clone());
-                }
-                fresh
-            });
-        }
-        for name in gone {
-            self.emit("nearby", format!("{name} left the network"));
+        let quiet: Vec<Discovered> = {
+            let map = self.discovered.lock().unwrap_or_else(|p| p.into_inner());
+            map.values().filter(|d| now.saturating_sub(d.last_seen) >= DISCOVERY_QUIET_MS).cloned().collect()
+        };
+        for entry in quiet {
+            self.keep_or_drop(entry);
         }
     }
 
@@ -2065,4 +2135,72 @@ fn _assert_send_sync() {
     fn check<T: Send + Sync>() {}
     check::<Node>();
     let _ = b64;
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    async fn node(name: &str) -> Arc<Node> {
+        let dir = std::env::temp_dir().join(format!("aetherion-nearby-{name}-{}-{}", std::process::id(), now_ms()));
+        let mut cfg = NodeConfig::new(dir, name);
+        cfg.bind = IpAddr::from([127, 0, 0, 1]);
+        cfg.port = 0;
+        cfg.discovery = false;
+        Node::start(cfg, vec![]).await.unwrap()
+    }
+
+    fn hello(id: &str, port: u16) -> Found {
+        Found {
+            fullname: String::new(),
+            node_id_hint: id.into(),
+            name_hint: "hint".into(),
+            addrs: vec![format!("127.0.0.1:{port}")],
+            must_verify: true,
+        }
+    }
+
+    fn go_quiet(node: &Node) {
+        for entry in node.discovered.lock().unwrap().values_mut() {
+            entry.last_seen = 0;
+        }
+    }
+
+    async fn blocking(node: &Arc<Node>, work: impl FnOnce(&Node) + Send + 'static) {
+        let node = node.clone();
+        tokio::task::spawn_blocking(move || work(&node)).await.unwrap();
+    }
+
+    fn listed(node: &Node) -> Vec<String> {
+        node.snapshot().nearby.into_iter().map(|n| n.name).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quiet_device_stays_until_it_stops_answering() {
+        let (mac, phone) = (node("mac").await, node("phone").await);
+        let found = hello(phone.id(), phone.port());
+        blocking(&mac, move |n| n.on_hello(found)).await;
+        assert_eq!(listed(&mac), ["phone"], "listed under its verified name");
+
+        go_quiet(&mac);
+        blocking(&mac, |n| n.prune_discovery()).await;
+        assert_eq!(listed(&mac), ["phone"], "silent but still there");
+
+        phone.shutdown();
+        go_quiet(&mac);
+        blocking(&mac, |n| n.prune_discovery()).await;
+        assert!(listed(&mac).is_empty(), "gone");
+        mac.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hello_with_someone_elses_id_is_not_listed() {
+        let (mac, phone, other) = (node("mac2").await, node("phone2").await, node("other2").await);
+        let found = hello(phone.id(), other.port());
+        blocking(&mac, move |n| n.on_hello(found)).await;
+        assert!(listed(&mac).is_empty());
+        for n in [mac, phone, other] {
+            n.shutdown();
+        }
+    }
 }

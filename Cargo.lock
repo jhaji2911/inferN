@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "aetherion-device"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 dependencies = [
  "btleplug",
  "serde",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "aetherion-mesh"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -70,6 +70,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "socket2",
  "spake2",
  "tokio",
  "tower-http 0.5.2",
@@ -79,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "aetherion-server"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 dependencies = [
  "aetherion-mesh",
  "axum",

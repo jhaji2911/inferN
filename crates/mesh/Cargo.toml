@@ -20,6 +20,7 @@ pdf-extract = "0.12.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 mdns-sd = "0.21"
 if-addrs = "0.15"
+socket2 = { version = "0.6", features = ["all"] }
 spake2 = "0.4"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
