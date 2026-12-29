@@ -61,7 +61,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
 
       {status.state === "running" && (
         <div className="kv">
-          <span>Reachable at</span>
+          <span>Local API</span>
           <span className="stack" style={{ gap: 4 }}>
             {status.urls.map((url) => (
               <span key={url} className="row" style={{ gap: 6 }}>
@@ -72,7 +72,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
                 </button>
               </span>
             ))}
-            {status.urls.length === 0 && <span className="t-muted">this Mac only (no network address)</span>}
+            <span className="t-muted">this computer only; paired devices use the mesh port</span>
           </span>
           <span>Devices</span><span>{status.node_name} · port {status.mesh_port}</span>
           <span>Models</span><span>{OLLAMA[status.ollama]}</span>
