@@ -4,9 +4,9 @@
 devices you already own so they can share local AI models and one library of documents. Your
 phone asks, your laptop answers, and nothing leaves your devices.
 
-![A phone pairs with a laptop using a six-digit code, then asks about a lease stored on the laptop](docs/media/pair-and-ask.gif)
+[![inferN on a Mac and a Pixel 9: devices, the shared library, and questions answered by either one's model](docs/media/real-pixel-tour.gif)](https://infern.pune411.workers.dev/#demo)
 
-*One take at double speed: a laptop running Ollama and the release APK in an Android emulator.*
+*A real Mac and Pixel 9 on one Wi-Fi network. Navigation is sped up where marked; answers are in real time.*
 
 > **Status: early.** It works for 2–3 devices on one network with the app open. See
 > [Limits](#limits).
@@ -82,8 +82,11 @@ and it works with no internet at all.
 - A model is never split across devices.
 - Document search matches keywords (BM25), not meaning.
 - Ollama is the only model backend on a computer.
-- Tested on macOS and an Android emulator; an earlier version ran on a Pixel 9. Bluetooth pairing and
-  the offline hotspot have not been re-tested in this version. Windows, Linux and iOS are untested.
+- Tested on macOS and a Pixel 9. Bluetooth pairing and the offline hotspot have not been re-tested in
+  this version. Windows, Linux and iOS are untested.
+- Known problem: unpaired devices don't always find each other on Wi-Fi. If yours don't, choose **Show a
+  code** on one, then open **Devices → Connect by address** on the other and enter the first one's address
+  and code.
 - The control API has no login. It answers only on the device itself unless you open it.
 - No security audit. Don't rely on it for anything safety-critical.
 
