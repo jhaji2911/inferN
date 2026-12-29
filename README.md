@@ -25,14 +25,23 @@ phone asks, your laptop answers, and nothing leaves your devices.
 
 ## Install
 
-Download both from the [latest release](https://github.com/jhaji2911/inferN/releases):
+**Mac (Apple silicon), with [Homebrew](https://github.com/jhaji2911/homebrew-tap):**
+
+```bash
+brew install jhaji2911/tap/infern
+open "$(brew --prefix infern)/inferN.app"
+```
+
+Or download from the [latest release](https://github.com/jhaji2911/inferN/releases):
 
 - **Mac (Apple silicon):** open the `.dmg` and drag inferN to Applications. It isn't notarized by
   Apple, so the first time macOS will block it: open **System Settings → Privacy & Security** and
-  choose **Open Anyway**. Install [Ollama](https://ollama.com) and a model first, for example
-  `ollama pull qwen3:4b-instruct`, then turn on **Server** in inferN.
+  choose **Open Anyway**.
 - **Android (8.0 or later, 64-bit ARM):** open the `.apk` on the phone and allow installing from
   your browser when asked.
+
+**On the Mac,** install [Ollama](https://ollama.com) and a model, for example
+`ollama pull qwen3:4b-instruct`, then turn on **Server** in inferN.
 
 **Connect them.** Put both on the same Wi-Fi and open **Devices** on each. Tap the other device and
 type the six-digit code it shows.

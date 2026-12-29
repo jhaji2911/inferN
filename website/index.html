@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <div class="grain" aria-hidden="true"></div>
@@ -223,6 +223,12 @@
       <a class="btn btn-primary magnetic" href="https://github.com/jhaji2911/inferN/releases/download/v0.1.0-beta/inferN_0.1.0-beta_aarch64.dmg"><span>Download for Mac</span></a>
         <a class="btn btn-ghost" href="https://github.com/jhaji2911/inferN/releases/download/v0.1.0-beta/inferN_0.1.0-beta_android.apk"><span>Download for Android</span></a>
       <a class="btn btn-ghost magnetic" href="#demo">Watch the demo</a>
+    </div>
+    <div class="brew reveal" id="install">
+      <p class="muted">Or install on a Mac with <a href="https://github.com/jhaji2911/homebrew-tap">Homebrew</a> (Apple silicon)</p>
+      <pre class="code"><code>brew install jhaji2911/tap/infern
+open "$(brew --prefix infern)/inferN.app"</code></pre>
+      <p class="muted">Answers on the Mac come from <a href="https://ollama.com">Ollama</a>. Install it and a model first: <code>ollama pull qwen3:4b-instruct</code></p>
     </div>
   </section>
 
