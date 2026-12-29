@@ -1,6 +1,6 @@
 [package]
 name = "aetherion-app"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 edition = "2021"
 
 # Decouple from the parent Rust workspace (the Aetherion cell crates).

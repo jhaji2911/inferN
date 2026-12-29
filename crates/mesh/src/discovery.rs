@@ -12,6 +12,8 @@ pub struct Found {
     pub name_hint: String,
     /// `ip:port` strings, IPv4 only.
     pub addrs: Vec<String>,
+    /// List it only once its signed descriptor has been checked.
+    pub must_verify: bool,
 }
 
 pub fn start(
@@ -54,6 +56,7 @@ pub fn start(
                                 node_id_hint: id,
                                 name_hint: name,
                                 addrs,
+                                must_verify: false,
                             });
                         }
                     }

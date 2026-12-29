@@ -20,7 +20,7 @@ How devices discover each other and share inference on the local network.
 
 | Layer | Wire | Contents |
 | --- | --- | --- |
-| Discovery | mDNS-SD `_aetherion._tcp` | signed descriptor (identity), never capabilities |
+| Discovery | mDNS-SD `_aetherion._tcp`, and a UDP broadcast hello on port 7777 | signed descriptor (identity), never capabilities |
 | Pairing | HTTP `POST /amp/v1/pair/*` | SPAKE2 + HMAC key confirmation |
 | Transport | HTTP `POST /amp/v1/sealed` | AEAD envelope + replay guard |
 | Control | HTTP `/mesh/*` (cell) or `/` (node) | state, pairing, inference for the UI |
@@ -31,6 +31,23 @@ A node's id is the hex of its Ed25519 public key, so identities are
 self-certifying. The mDNS advertisement carries a signed `Descriptor`
 (`AMP1-DESCRIPTOR | version | id | name | platform`) so a peer can prove the
 advertiser holds the key it claims before any pairing.
+
+## Being found
+
+Some networks and phones drop packets to the mDNS group while ordinary broadcast
+gets through. So every node also broadcasts a small JSON hello (`amp`, `id`,
+`name`, `port`) to UDP port 7777: three times in the first seconds, then every
+ten. A node that hears one answers the sender directly, so one working direction
+is enough for both to see each other (`beacon.rs`).
+
+A hello is only a hint. The address is the packet's source, which must be on a
+local network, and the device is listed only after it returns a descriptor
+signed by the id it claimed. Like mDNS, a hello shows the device's name and id to
+everyone on the network.
+
+mDNS reports a device once, not each time it is seen. A device that has been
+silent for 45 seconds is asked for its descriptor, and leaves the list only if it
+no longer answers.
 
 ## Pairing
 

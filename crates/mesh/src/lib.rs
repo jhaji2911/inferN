@@ -6,6 +6,7 @@
 //! completed pairing does.
 
 pub mod audit;
+pub mod beacon;
 pub mod confidence;
 pub mod discovery;
 pub mod identity;

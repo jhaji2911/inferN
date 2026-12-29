@@ -2,7 +2,7 @@
 
 **Ask your own documents from your phone, with no internet and no cloud.** inferN pairs the
 devices you already own so they can share local AI models and one library of documents. Your
-phone asks, your laptop answers, and nothing leaves your devices.
+phone asks, your laptop answers, and your documents and questions stay on your devices.
 
 [![inferN on a Mac and a Pixel 9: devices, the shared library, and questions answered by either one's model](docs/media/real-pixel-tour.gif)](https://infern.pune411.workers.dev/#demo)
 
@@ -93,9 +93,12 @@ and it works with no internet at all.
 - Ollama is the only model backend on a computer.
 - Tested on macOS and a Pixel 9. Bluetooth pairing and the offline hotspot have not been re-tested in
   this version. Windows, Linux and iOS are untested.
-- Known problem: unpaired devices don't always find each other on Wi-Fi. If yours don't, choose **Show a
-  code** on one, then open **Devices → Connect by address** on the other and enter the first one's address
-  and code.
+- Every device needs version 0.1.1 or later to find the others reliably. Networks that block devices from
+  talking to each other, as many guest and office networks do, won't work.
+- On Android, inferN uses Google's ML Kit to read photos and run the phone's built-in model. That runs on
+  the phone, but ML Kit
+  [sends Google usage and diagnostic data](https://developers.google.com/ml-kit/android-data-disclosure),
+  such as the device model, app version and performance.
 - The control API has no login. It answers only on the device itself unless you open it.
 - No security audit. Don't rely on it for anything safety-critical.
 
