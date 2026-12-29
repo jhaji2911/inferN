@@ -115,4 +115,4 @@ appears in crate names and the bundle id.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). Built by [EEntropy Systems](https://infern.pune411.workers.dev).
+Apache-2.0. See [LICENSE](LICENSE). A personal open-source project.
