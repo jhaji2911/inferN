@@ -478,12 +478,16 @@ impl Node {
             let _ = tokio::task::spawn_blocking(move || n.refresh_local()).await;
         }
 
+        // Other devices reach only the peer routes. The controls on the same
+        // port are for this device's own window (the phone app uses them).
+        let controls = control_router::<Arc<Node>>()
+            .layer(axum::middleware::from_fn_with_state(false, crate::local_only::guard))
+            .layer(crate::local_only::cors());
         let app = peer_router()
-            .merge(control_router::<Arc<Node>>())
-            .layer(tower_http::cors::CorsLayer::permissive())
+            .merge(controls)
             .with_state(node.clone());
         let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
         });
         *node.server_task.lock().unwrap_or_else(|p| p.into_inner()) = Some(server);
 

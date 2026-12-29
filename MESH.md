@@ -349,7 +349,9 @@ at its address as usual.
 ## Ports and addresses
 
 The cell (port 8080) nests the mesh control API under `/mesh`. The mesh peer
-protocol listens on port 7777 and advertises that port over mDNS. Android
+protocol listens on port 7777 and advertises that port over mDNS. Control routes
+on either port answer only to the device itself (`local_only.rs`); other
+devices reach only `/amp/v1/*`. Android
 development reaches the laptop over `adb reverse tcp:8080 tcp:8080`; the mesh
 peer port is LAN-routed directly.
 

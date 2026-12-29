@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aetherion_cell::{AuditLog, Cell, Decision, Device, DeviceRegistry, Policy, Procedure};
 use aetherion_event::{SignedEvent, ThresholdRule};
 use aetherion_infer::DeterministicInfer;
-use aetherion_mesh::{node::control_router, Node, NodeConfig, OllamaProvider, OpenCodeProvider, Provider};
+use aetherion_mesh::{local_only, node::control_router, Node, NodeConfig, OllamaProvider, OpenCodeProvider, Provider};
 use axum::http::StatusCode;
 use axum::{
     extract::{FromRef, State},
@@ -41,7 +41,10 @@ pub fn data_dir_from_env() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("data"))
 }
 
-pub const DEFAULT_ADDR: &str = "0.0.0.0:8080";
+/// This machine only. The API has no login, so opening it to the network is an
+/// explicit choice (`AETHERION_ADDR=0.0.0.0:8080`). Paired devices don't need
+/// it: they use the sealed mesh port.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 
 #[derive(Debug, Clone)]
 pub struct CellConfig {
@@ -199,11 +202,13 @@ pub async fn start(config: CellConfig) -> Result<RunningCell, String> {
         .nest("/mesh", control_router())
         // Same library API as /mesh/knowledge, kept at the short path for scripts.
         .nest("/knowledge", aetherion_mesh::knowledge_api::router())
-        .layer(tower_http::cors::CorsLayer::permissive())
+        // CORS sits outside so the app's preflight requests are answered.
+        .layer(axum::middleware::from_fn_with_state(!addr.ip().is_loopback(), local_only::guard))
+        .layer(local_only::cors())
         .with_state(state);
 
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
     });
     Ok(RunningCell { node, addr, data_dir: dir, server })
 }

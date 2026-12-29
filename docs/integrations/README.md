@@ -75,13 +75,13 @@ def from_infern(secret: str, header: str, raw_body: bytes) -> bool:
 
 ### Answering an alert from a workflow
 
-`POST http://<device>:7777/watches/alerts/<id>/ack` (on the desktop cell,
-`http://<cell>:8080/mesh/watches/alerts/<id>/ack`) marks it answered. Every
+`POST http://127.0.0.1:8080/mesh/watches/alerts/<id>/ack` on the desktop marks
+it answered. Every
 paired device then hears about it, the same as tapping **I'm on it**.
 
 ## AI assistants (MCP)
 
-Add `http://<device>:7777/mcp` (the cell: `http://<cell>:8080/mesh/mcp`) as a
+On the desktop, add `http://127.0.0.1:8080/mesh/mcp` as a
 "Streamable HTTP" MCP server. The tools are `ask`, `search_library`,
 `list_sources`, `add_note`, `find_limits`, `mesh_status`, `list_devices` and
 `list_alerts`.
@@ -102,5 +102,8 @@ yet, so check each node after importing.
 
 ## Security
 
-The controls these settings live on have no login yet. Anything on the same
-network can reach them, so keep devices on a network you trust.
+The controls these settings live on have no login, so they answer only on the
+device itself, and never to other websites open in a browser there. To let
+tools on other machines in, run `aetherion-server` with
+`AETHERION_ADDR=0.0.0.0:8080`. Anything on that network can then use every
+control, so only do it on a network you trust.

@@ -210,7 +210,7 @@ impl Server {
         }
 
         let mut config = aetherion_server::CellConfig::new(data_dir(app, &settings));
-        config.addr = format!("0.0.0.0:{}", settings.port);
+        config.addr = format!("127.0.0.1:{}", settings.port);
         config.workdir = dirs_home().unwrap_or_else(|| config.data_dir.clone());
         let result = aetherion_server::start(config).await;
 

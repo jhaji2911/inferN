@@ -137,7 +137,8 @@ Regenerate with `cargo run -p aetherion-event --example vector`.
 ## Run and test
 
 ```bash
-# laptop: run the cell server (binds 0.0.0.0:8080)
+# laptop: run the cell server. It listens on 127.0.0.1:8080; set
+# AETHERION_ADDR=0.0.0.0:8080 to accept events from the LAN (no login).
 cargo run -p aetherion-server
 
 # laptop: reference client

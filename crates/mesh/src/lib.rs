@@ -17,6 +17,7 @@ pub mod ingest;
 pub mod knowledge;
 pub mod knowledge_api;
 pub mod limits;
+pub mod local_only;
 pub mod mcp_api;
 pub mod node;
 pub mod ocr;

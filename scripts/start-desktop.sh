@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command to start Aetherion on macOS: inference worker + cell + console.
+# One command to start inferN on macOS: inference worker + cell + console.
 # The cell automatically discovers Ollama and OpenCode; a paired phone adds
 # AICore. Use --no-ollama to skip the local model worker entirely.
 set -euo pipefail
@@ -13,7 +13,7 @@ PULL=1
 HEADLESS=0
 MODEL="${AETHERION_OLLAMA_MODEL:-qwen3:4b-instruct}"
 CELL_URL="${AETHERION_CELL_URL:-http://127.0.0.1:8080}"
-APP_BUNDLE="$ROOT/app/src-tauri/target/release/bundle/macos/Aetherion.app"
+APP_BUNDLE="$ROOT/app/src-tauri/target/release/bundle/macos/inferN.app"
 SERVER_PID=""
 OLLAMA_PID=""
 
@@ -75,14 +75,16 @@ cleanup() {
 trap cleanup EXIT INT TERM
 CELL_PID=""
 
-echo "== Aetherion desktop =="
+echo "== inferN desktop =="
+mkdir -p "$ROOT/data"
 
 if [[ $BUILD -eq 1 ]]; then
   echo "Building cell and console…"
   cargo build --release -p aetherion-server
   # Rebuild the console when it is missing or older than its sources.
   if [[ ! -d "$APP_BUNDLE" ]] || [[ -n "$(find app/src app/src-tauri/src app/src-tauri/tauri.conf.json plugins/aetherion-device/src -type f -newer "$APP_BUNDLE/Contents/MacOS/aetherion-app" -print -quit 2>/dev/null)" ]]; then
-    (cd app && npx tauri build)
+    [[ -d app/node_modules ]] || (cd app && npm ci --no-audit --no-fund)
+    (cd app && npx tauri build --bundles app)
   fi
 fi
 

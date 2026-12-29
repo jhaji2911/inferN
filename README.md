@@ -83,7 +83,7 @@ screen. There are no prebuilt downloads yet.
 ### Development
 
 ```bash
-cargo test --workspace         # 118 tests: pairing, sealing, routing and privacy rules, sync, watches, workflows
+cargo test --workspace         # 120 tests: pairing, sealing, routing and privacy rules, sync, watches, workflows
 cargo run -p aetherion-server
 cd app && npm run dev          # browser console
 cd app && npm run tauri dev    # desktop console
@@ -102,6 +102,7 @@ mDNS service type (`_aetherion._tcp`).
 - Retrieval is keyword-based (BM25), not embeddings.
 - Ollama is the only desktop model backend. Phones use their built-in on-device model.
 - Tested on macOS and a Pixel 9. Windows, Linux and iOS are untested.
+- The control API has no login. It answers only on the device itself unless you open it.
 - Not audited. Don't rely on it for anything safety-critical.
 
 ## Docs
@@ -116,4 +117,4 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ---
 
-Built by [EEntropy Systems](https://infern.fly.dev).
+Built by [EEntropy Systems](https://infern.pune411.workers.dev).
