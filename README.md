@@ -24,9 +24,23 @@ now have fewer buttons.*
 - **Moves on when a device drops out.** The same question goes to the next device that can answer.
 - **Works without a router.** A phone can start an offline hotspot that a Mac joins in one tap.
 
-## Try it (macOS)
+## Install
 
-You need Rust, Node 20+ and [Ollama](https://ollama.com).
+Download both from the [latest release](https://github.com/jhaji2911/inferN/releases):
+
+- **Mac (Apple silicon):** open the `.dmg` and drag inferN to Applications. It isn't notarized by
+  Apple, so the first time macOS will block it: open **System Settings → Privacy & Security** and
+  choose **Open Anyway**. Install [Ollama](https://ollama.com) and a model first, for example
+  `ollama pull qwen3:4b-instruct`, then turn on **Server** in inferN.
+- **Android (8.0 or later, 64-bit ARM):** open the `.apk` on the phone and allow installing from
+  your browser when asked.
+
+**Connect them.** Put both on the same Wi-Fi and open **Devices** on each. Tap the other device and
+type the six-digit code it shows.
+
+## Build from source
+
+You need Rust, Node 20+ and Ollama.
 
 ```bash
 git clone https://github.com/jhaji2911/inferN.git
@@ -37,9 +51,12 @@ cd inferN
 This builds the app, starts Ollama, downloads `qwen3:4b-instruct` if you don't have it (`--no-pull`
 to skip) and opens inferN.
 
-**Add your phone.** Build the Android app with `cd app && npm install && npm run tauri android build`
-(needs the Android SDK and NDK), then tap your laptop on the **Devices** screen and type the code it
-shows. You can pair a second Mac the same way.
+For Android you also need the Android SDK and NDK, and Rust from [rustup](https://rustup.rs) with
+`rustup target add aarch64-linux-android`:
+
+```bash
+cd app && npm ci && npx tauri android build --apk --target aarch64
+```
 
 **From the terminal, or an AI assistant:**
 
