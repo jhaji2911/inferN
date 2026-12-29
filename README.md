@@ -34,7 +34,10 @@ cluster to build, no server to trust, no cloud required.
 **How is this different from exo, llama.cpp RPC or Petals?** Those pool hardware to run one
 model that is too big for a single machine. inferN routes whole requests to whichever device
 should answer, under per-request privacy rules, and shares what the devices know and sense,
-not only their compute. *Exo pools compute; inferN pools senses, knowledge and judgement.*
+not only their compute. [Mesh LLM](https://github.com/Mesh-LLM/mesh-llm) also routes whole
+requests between machines, can split models, and works beyond one network, which inferN can't
+yet; inferN's focus is phones as nodes, a privacy limit on each request, and a library every
+device shares. *Exo pools compute; inferN pools senses, knowledge and judgement.*
 
 ## What you can do with it
 
