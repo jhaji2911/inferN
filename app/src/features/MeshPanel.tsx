@@ -41,18 +41,10 @@ interface Entry {
 }
 
 type Phase = "idle" | "requesting" | "code" | "pairing" | "done";
-type FeedFilter = "all" | "devices" | "inference" | "library";
-
 const PAIRING_WINDOW_S = 120;
 const BLE_SCAN_EVERY_MS = 14_000;
-const FEED_KINDS: Record<FeedFilter, string[] | null> = {
-  all: null,
-  devices: ["peer", "paired", "pairing", "nearby", "started", "warning"],
-  inference: ["served", "workflow"],
-  library: ["knowledge"],
-};
 const EVENT_TONE: Record<string, "success" | "info" | "warning" | "neutral"> = {
-  paired: "success", peer: "info", served: "success", knowledge: "info", warning: "warning", workflow: "info", pairing: "info",
+  paired: "success", peer: "info", served: "success", knowledge: "info", warning: "warning", pairing: "info",
 };
 
 function isPhone(name: string, platform?: string): boolean {
@@ -78,7 +70,6 @@ function ProviderBadges({ providers }: { providers: ProviderInfo[] }) {
             {provider.label.replace(/\s*\(.*\)$/, "")}
             {provider.ready ? (provider.models[0] ? ` · ${provider.models[0]}` : "") : " · not ready"}
             {provider.locality === "cloud" ? " · cloud" : ""}
-            {provider.features?.includes("structured") ? " · format check passed" : ""}
           </span>
         </Badge>
       ))}
@@ -210,14 +201,6 @@ function DeviceSheet({
             <span>Library</span><span>{peer.knowledge_synced == null ? "checking…" : peer.knowledge_synced ? "In sync with this device" : "Syncing…"}</span>
             <span>Text reading</span><span>{peer.ocr ?? "not available"}</span>
             <span>Photo vision</span><span>{peer.vision ?? "not available"}</span>
-            <span>Analysis</span>
-            <span>
-              {peer.providers.some((p) => p.ready && p.features?.includes("structured"))
-                ? "Can run document analysis and workflows."
-                : peer.providers.some((p) => p.ready)
-                  ? `Not verified for analysis${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed")) ? `: ${peer.providers.flatMap((p) => p.constraints).find((c) => c.startsWith("failed"))}` : ". It hasn't passed the format check yet."}`
-                  : "No model ready."}
-            </span>
             <span>Address</span><span className="t-mono">{peer.addrs.slice(0, 2).join(", ")}</span>
             <span>Paired</span><span>{timeAgo(peer.paired_at)}</span>
           </div>
@@ -322,7 +305,6 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
   const [manualAddr, setManualAddr] = useState("");
   const [manualCode, setManualCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feed, setFeed] = useState<FeedFilter>("all");
   const pairing = snapshot?.me.pairing;
   const now = useTick(Boolean(pairing));
   const [seenAt, setSeenAt] = useState(Date.now());
@@ -532,8 +514,7 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
   const { me, events } = snapshot;
   const online = snapshot.peers.filter((peer) => peer.online);
   const models = me.providers.filter((p) => p.ready).length + online.reduce((sum, peer) => sum + peer.providers.filter((p) => p.ready).length, 0);
-  const kinds = FEED_KINDS[feed];
-  const shown = events.filter((event) => !kinds || kinds.includes(event.kind)).slice(0, 30);
+  const shown = events.slice(0, 12);
 
   return (
     <Stack gap="var(--space-5)">
@@ -653,13 +634,6 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
         <Stack gap="var(--space-3)">
           <div className="row wrap" style={{ justifyContent: "space-between", gap: "var(--space-2)" }}>
             <Title>Activity</Title>
-            <div className="row wrap" style={{ gap: 6 }}>
-              {(Object.keys(FEED_KINDS) as FeedFilter[]).map((name) => (
-                <button key={name} className={`chip ${feed === name ? "active" : ""}`} aria-pressed={feed === name} onClick={() => setFeed(name)}>
-                  <span style={{ textTransform: "capitalize" }}>{name}</span>
-                </button>
-              ))}
-            </div>
           </div>
           {shown.length === 0 && <Text muted>Nothing yet.</Text>}
           <div className="feed" aria-live="polite">

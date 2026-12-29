@@ -2,38 +2,6 @@
 // (desktop cell, phone) serves the same API and replicates to paired devices.
 import { MESH_URL, type ContextItem, type LibraryStats } from "./mesh";
 
-export interface Abstraction {
-  summary: string;
-  topics: string[];
-  terms: { term: string; definition: string }[];
-  questions: string[];
-  model: string;
-  generated_at: number;
-}
-
-export interface AnalysisStatus {
-  running: boolean;
-  done: number;
-  total: number;
-  failed: number;
-  last_error?: string | null;
-}
-
-export interface DomainMap {
-  analysed: number;
-  pending: number;
-  topics: { topic: string; sources: string[] }[];
-  glossary: { term: string; definition: string; source: string }[];
-}
-
-export interface StarterPack {
-  id: string;
-  name: string;
-  description: string;
-  documents: number;
-  installed: number;
-}
-
 export interface KnowledgeSource {
   id: string;
   title: string;
@@ -44,7 +12,6 @@ export interface KnowledgeSource {
   chunks: number;
   created_at: number;
   updated_at: number;
-  abstraction?: Abstraction | null;
 }
 
 export interface Replica {
@@ -58,7 +25,6 @@ export interface Library {
   sources: KnowledgeSource[];
   stats: LibraryStats;
   replicas: Replica[];
-  analysis: AnalysisStatus;
 }
 
 export interface UploadResult {
@@ -79,15 +45,6 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(detail || `library request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
-}
-
-/** A limit a document states, checked against its own sentence. */
-export interface Limit {
-  subject: string;
-  kind: "temperature" | "humidity" | string;
-  min: number | null;
-  max: number | null;
-  basis: import("./watches").Basis;
 }
 
 export const knowledge = {
@@ -113,14 +70,7 @@ export const knowledge = {
   },
   body: (id: string): Promise<{ body: string }> => call(`/${encodeURIComponent(id)}`),
   remove: (id: string): Promise<{ removed: boolean }> => call(`/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  limits: (id: string): Promise<{ limits: Limit[] }> => call(`/${encodeURIComponent(id)}/limits`, { method: "POST" }),
   sync: (): Promise<{ pulled: number }> => call("/sync", { method: "POST" }),
-  domains: (): Promise<{ domains: DomainMap; analysis: AnalysisStatus }> => call("/domains"),
-  analyse: (redo = false): Promise<{ queued: number; analysis: AnalysisStatus }> =>
-    call("/analyse", { method: "POST", body: JSON.stringify({ redo }) }),
-  packs: (): Promise<{ packs: StarterPack[] }> => call("/seed"),
-  seed: (pack: string): Promise<{ installed: number; analysing: number }> =>
-    call("/seed", { method: "POST", body: JSON.stringify({ pack }) }),
 };
 
 export function kindLabel(kind: string): string {

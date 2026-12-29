@@ -3,11 +3,9 @@
 
 mod callback;
 mod ollama;
-mod opencode;
 
 pub use callback::CallbackProvider;
 pub use ollama::OllamaProvider;
-pub use opencode::OpenCodeProvider;
 
 use crate::protocol::{GenerateRequest, GenerateResponse, ProviderInfo};
 

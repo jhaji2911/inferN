@@ -1,8 +1,7 @@
 //! Photo understanding with a local vision model served by Ollama.
 //!
 //! This is separate from text recognition: OCR reads the words in an image,
-//! a vision model says what the picture shows (equipment, a gauge, damage, a
-//! leak). A device with no vision model sends the photo to a paired one.
+//! a vision model says what the picture shows. A device with no vision model sends the photo to a paired one.
 
 use serde_json::{json, Value};
 use std::{
@@ -21,7 +20,7 @@ pub fn set_external(label: &str, describe: impl Fn(&[u8], &str) -> Result<String
 
 const PREFERRED: &[&str] = &["qwen3-vl", "gemma3", "llama3.2-vision", "minicpm-v", "granite3.2-vision", "llava", "moondream"];
 
-pub const DEFAULT_PROMPT: &str = "Describe this photo for an operations log. Say what equipment or scene is shown, any readings, labels or text you can read, and any visible damage, leaks, frost, wear or safety hazards. Be factual and brief. Do not guess at anything you cannot see.";
+pub const DEFAULT_PROMPT: &str = "Describe this photo. Say what it shows and any text you can read. Be factual and brief. Do not guess at anything you cannot see.";
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(500)).timeout(timeout).build()

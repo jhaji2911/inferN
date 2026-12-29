@@ -23,12 +23,11 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
 
-    <!-- Watch: the camera reads a display (frames stay on the device). -->
+    <!-- Library: photograph a page to add it. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- Background: the node keeps running so alerts reach the phone, and they
-         arrive as notifications. -->
+    <!-- Background: the node keeps running, with a quiet notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -41,7 +40,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps a connection to the user's own devices on the local network open so safety alerts arrive." />
+                android:value="Keeps a connection to the user's own devices on the local network open so they can answer each other." />
         </service>
     </application>
 </manifest>

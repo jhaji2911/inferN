@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # One command to start inferN on macOS: inference worker + cell + console.
-# The cell automatically discovers Ollama and OpenCode; a paired phone adds
-# AICore. Use --no-ollama to skip the local model worker entirely.
+# Use --no-ollama to skip the local model.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,7 +21,7 @@ usage() {
 Usage: scripts/start-desktop.sh [options]
 
   --no-build       Use previously built binaries/bundle (fastest)
-  --no-ollama      Do not start Ollama; use OpenCode or a paired phone
+  --no-ollama      Do not start Ollama; use a paired device instead
   --no-pull        Do not download the model if it is missing
   --model NAME     Ollama model to ensure (default: qwen3:4b-instruct)
   --headless       Start workers and cell without opening the desktop app
@@ -139,11 +138,7 @@ print("yes" if any(item.get("name") == model for item in json.load(sys.stdin).ge
     fi
   fi
 elif [[ $OLLAMA -eq 1 ]]; then
-  echo "Ollama not installed — OpenCode and paired phones still provide inference."
-fi
-
-if command -v opencode >/dev/null 2>&1 || [[ -x /Applications/OpenChamber.app/Contents/Resources/opencode-cli/opencode ]]; then
-  echo "OpenCode CLI detected (cloud-backed provider available with privacy: cloud)"
+  echo "Ollama not installed — paired devices can still answer."
 fi
 
 if ready "$CELL_URL/health"; then
@@ -189,12 +184,11 @@ cat <<USAGE
 Ready. Console: $CELL_URL
 Dashboard:     $CELL_URL (Overview)
 Library:       replicated to every paired device
-Workflows:     $CELL_URL/mesh/workflows (fixed inputs, rule-based decisions)
 
 Answers are direct (no thinking pass) and grounded in the library. Try:
   curl -s -X POST $CELL_URL/mesh/infer \\
     -H 'Content-Type: application/json' \\
-    -d '{"prompt":"Explain the cold-chain rule in one sentence.","privacy":"device"}'
+    -d '{"prompt":"What is a mesh network?","privacy":"device"}'
 
 Add "reasoning":true for a slower reasoning pass, or "retrieve":false to skip the library.
 

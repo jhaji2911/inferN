@@ -421,72 +421,6 @@ impl KnowledgeStore {
         Ok(Self::summary(&state.sources[&id], &index))
     }
 
-    /// Ids of live sources the model has not analysed yet.
-    pub fn pending_abstraction(&self) -> Vec<String> {
-        let mut pending: Vec<_> = self.lock().sources.values().filter(|s| !s.deleted && s.abstraction.is_none()).map(|s| (s.updated_at, s.id.clone())).collect();
-        pending.sort();
-        pending.into_iter().map(|(_, id)| id).collect()
-    }
-
-    /// Ids of every live source, oldest first.
-    pub fn live_ids(&self) -> Vec<String> {
-        let mut ids: Vec<_> = self.lock().sources.values().filter(|s| !s.deleted).map(|s| (s.updated_at, s.id.clone())).collect();
-        ids.sort();
-        ids.into_iter().map(|(_, id)| id).collect()
-    }
-
-    /// Attach an analysis to a source. It replicates like any other change.
-    pub fn set_abstraction(&self, id: &str, abstraction: Abstraction) -> Result<bool, String> {
-        let mut state = self.lock();
-        let Some(source) = state.sources.get_mut(id).filter(|s| !s.deleted) else {
-            return Ok(false);
-        };
-        source.abstraction = Some(abstraction);
-        source.updated_at = now_ms().max(source.updated_at + 1);
-        let updated = source.clone();
-        state.index = None;
-        drop(state);
-        self.persist(&updated)?;
-        Ok(true)
-    }
-
-    /// Topics and key terms across the library, most widely covered first.
-    pub fn domains(&self) -> DomainMap {
-        let state = self.lock();
-        let mut map = DomainMap::default();
-        let mut topics: HashMap<String, (String, Vec<String>)> = HashMap::new();
-        let mut terms: HashMap<String, GlossaryEntry> = HashMap::new();
-        for source in state.sources.values().filter(|s| !s.deleted) {
-            let Some(abstraction) = &source.abstraction else {
-                map.pending += 1;
-                continue;
-            };
-            map.analysed += 1;
-            let label = citation(source);
-            for topic in &abstraction.topics {
-                let key = topic.trim().to_lowercase();
-                if key.is_empty() {
-                    continue;
-                }
-                let entry = topics.entry(key).or_insert_with(|| (topic.trim().to_string(), Vec::new()));
-                if !entry.1.contains(&label) {
-                    entry.1.push(label.clone());
-                }
-            }
-            for term in &abstraction.terms {
-                let key = term.term.trim().to_lowercase();
-                if !key.is_empty() && !term.definition.trim().is_empty() {
-                    terms.entry(key).or_insert_with(|| GlossaryEntry { term: term.term.trim().to_string(), definition: term.definition.trim().to_string(), source: label.clone() });
-                }
-            }
-        }
-        map.topics = topics.into_values().map(|(topic, mut sources)| { sources.sort(); Topic { topic, sources } }).collect();
-        map.topics.sort_by(|a, b| b.sources.len().cmp(&a.sources.len()).then(a.topic.cmp(&b.topic)));
-        map.glossary = terms.into_values().collect();
-        map.glossary.sort_by(|a, b| a.term.to_lowercase().cmp(&b.term.to_lowercase()));
-        map
-    }
-
     /// Remove a source everywhere: it becomes a tombstone that replicates.
     pub fn remove(&self, id: &str) -> Result<bool, String> {
         let mut state = self.lock();
@@ -700,37 +634,6 @@ mod tests {
         escaping.updated_at += 10;
         assert_eq!(store.merge(vec![stale, escaping]), 0);
         assert_eq!(store.get(&current.id).unwrap().body, "current");
-    }
-
-    #[test]
-    fn an_analysis_makes_a_source_findable_by_concept_and_maps_the_domain() {
-        let store = store();
-        let manual = store.put("Manual", "file", "manual.md", "Replace the gasket when it tears.", "a").unwrap();
-        assert!(store.search("refrigeration", 3).is_empty());
-        assert_eq!(store.pending_abstraction(), vec![manual.id.clone()]);
-        let abstraction = Abstraction {
-            summary: "How to keep a walk-in cold.".into(),
-            topics: vec!["Refrigeration".into(), "seals".into()],
-            terms: vec![Term { term: "Gasket".into(), definition: "A rubber door seal.".into() }],
-            questions: vec!["When should a gasket be replaced?".into()],
-            model: "test".into(),
-            generated_at: 1,
-        };
-        assert!(store.set_abstraction(&manual.id, abstraction.clone()).unwrap());
-        assert!(store.pending_abstraction().is_empty());
-        let hit = &store.search("refrigeration", 3)[0];
-        assert_eq!(hit.title, "manual.md (summary)");
-        let map = store.domains();
-        assert_eq!((map.analysed, map.pending), (1, 0));
-        assert_eq!(map.topics[0].topic, "Refrigeration");
-        assert_eq!(map.glossary[0].term, "Gasket");
-        // Same text keeps the analysis; new text drops it.
-        store.put("Manual", "file", "manual.md", "Replace the gasket when it tears.", "a").unwrap();
-        assert!(store.get(&manual.id).unwrap().abstraction.is_some());
-        store.put("Manual", "file", "manual.md", "Completely different text now.", "a").unwrap();
-        assert!(store.get(&manual.id).unwrap().abstraction.is_none());
-        // It survives a restart.
-        assert!(KnowledgeStore::open(store.dir.clone()).get(&manual.id).is_some());
     }
 
     #[test]

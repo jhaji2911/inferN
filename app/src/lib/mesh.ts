@@ -56,10 +56,6 @@ export interface PeerView {
   ocr?: string | null;
   /** Vision model this peer can run on photos, if any. */
   vision?: string | null;
-  /** What this peer is watching, as of its last check-in. */
-  watches?: import("./watches").WatchSummary[];
-  /** The equipment this peer can sense and act on, as of its last check-in. */
-  devices?: import("./devices").DeviceSummary[];
   /** Whether this peer's source library matches ours; null until known. */
   knowledge_synced?: boolean | null;
 }
@@ -113,8 +109,6 @@ export interface Snapshot {
   events: MeshEvent[];
   knowledge?: LibraryStats;
   pair_requests?: PairRequest[];
-  /** Open alerts from watches, and ones acknowledged in the last ten minutes. */
-  alerts?: import("./watches").WatchAlert[];
 }
 
 export interface ContextItem {
@@ -312,32 +306,6 @@ export const mesh = {
   inferStream: streamUpdates,
   events: subscribeEvents,
 };
-
-export interface Host {
-  node: string;
-  model: string;
-  remote: boolean;
-}
-
-/**
- * Where a job that needs checked JSON (document analysis, workflows) will run:
- * the most capable model, on this device or a connected one, that has shown it
- * can produce schema-valid output. Null when none has.
- */
-export function capableHost(snapshot: Snapshot): Host | null {
-  const options: (Host & { tier: number })[] = [];
-  const consider = (providers: ProviderInfo[], node: string, remote: boolean) => {
-    for (const p of providers) {
-      if (p.ready && p.locality === "on_device" && p.features?.includes("structured")) {
-        options.push({ node, model: p.models[0] ?? p.label, remote, tier: p.tier });
-      }
-    }
-  };
-  consider(snapshot.me.providers, snapshot.me.name, false);
-  for (const peer of snapshot.peers.filter((p) => p.online)) consider(peer.providers, peer.name, true);
-  options.sort((a, b) => b.tier - a.tier || Number(a.remote) - Number(b.remote));
-  return options[0] ?? null;
-}
 
 /** Invoke a Tauri command, or return null outside Tauri (browser). */
 export async function tauriInvoke<T>(

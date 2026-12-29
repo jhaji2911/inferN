@@ -2,7 +2,6 @@
 // mesh node and (optionally) Ollama in-process; these calls turn it on and off.
 import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { HAS_TAURI, IS_ANDROID, tauriCall } from "./mesh";
-import { play } from "./sound";
 
 export type ServerState = "stopped" | "starting" | "running" | "stopping" | "external" | "error";
 
@@ -83,7 +82,6 @@ export function ServerProvider({ children, onChange }: { children: ReactNode; on
     try {
       const next = await (on ? server.start() : server.stop());
       setStatus(next);
-      if (on ? next.state === "running" : next.state === "stopped") play(on ? "power-on" : "power-off");
       onChange?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

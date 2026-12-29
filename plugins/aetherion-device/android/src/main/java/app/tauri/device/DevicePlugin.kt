@@ -73,33 +73,8 @@ class DescribeArgs {
 }
 
 @InvokeArg
-class NotifyArgs {
-    var key: String = ""
-    var title: String = ""
-    var body: String = ""
-    var critical: Boolean = false
-}
-
-@InvokeArg
-class CancelArgs {
-    var key: String = ""
-}
-
-@InvokeArg
 class HapticArgs {
     var kind: String = "tick"
-}
-
-@InvokeArg
-class SensorReadArgs {
-    /** light, pressure, vibration, ambient_temperature, humidity or battery_temperature. */
-    var sensor: String = ""
-}
-
-@InvokeArg
-class BleSensorArgs {
-    /** BTHome v2 service-data payload in hex; empty stops broadcasting. */
-    var payload: String = ""
 }
 
 @InvokeArg
@@ -514,25 +489,6 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("running", false))
     }
 
-    /** Show an alert as a notification (sound and vibration on its channel). */
-    @Command
-    fun notify(invoke: Invoke) {
-        val args = invoke.parseArgs(NotifyArgs::class.java)
-        try {
-            Notifications.alert(activity.applicationContext, args.key, args.title, args.body, args.critical)
-            invoke.resolve(JSObject().put("shown", true))
-        } catch (e: Exception) {
-            invoke.reject("could not show the notification: ${e.message}")
-        }
-    }
-
-    @Command
-    fun cancelNotification(invoke: Invoke) {
-        val args = invoke.parseArgs(CancelArgs::class.java)
-        Notifications.cancel(activity.applicationContext, args.key)
-        invoke.resolve(JSObject().put("cancelled", true))
-    }
-
     @Command
     fun haptic(invoke: Invoke) {
         val args = invoke.parseArgs(HapticArgs::class.java)
@@ -564,162 +520,6 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             activity.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
         vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
-    }
-
-    // ---- the phone's own sensors, as a watch source ---------------------------
-    //
-    // Light, pressure, vibration (movement), and temperature or humidity on
-    // the few phones that have them; battery temperature on every phone (it is
-    // the phone's own temperature, not the room's).
-
-    private fun sensorType(name: String): Int? = when (name) {
-        "light" -> android.hardware.Sensor.TYPE_LIGHT
-        "pressure" -> android.hardware.Sensor.TYPE_PRESSURE
-        "vibration" -> android.hardware.Sensor.TYPE_ACCELEROMETER
-        "ambient_temperature" -> android.hardware.Sensor.TYPE_AMBIENT_TEMPERATURE
-        "humidity" -> android.hardware.Sensor.TYPE_RELATIVE_HUMIDITY
-        else -> null
-    }
-
-    @Command
-    fun listSensors(invoke: Invoke) {
-        val manager = activity.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
-        val names = app.tauri.plugin.JSArray()
-        for (name in listOf("light", "pressure", "vibration", "ambient_temperature", "humidity")) {
-            val type = sensorType(name) ?: continue
-            if (manager.getDefaultSensor(type) != null) names.put(name)
-        }
-        names.put("battery_temperature")
-        val ret = JSObject()
-        ret.put("sensors", names)
-        invoke.resolve(ret)
-    }
-
-    @Command
-    fun readSensor(invoke: Invoke) {
-        val args = invoke.parseArgs(SensorReadArgs::class.java)
-        val ret = JSObject()
-        try {
-            if (args.sensor == "battery_temperature") {
-                val status = activity.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-                val tenths = status?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
-                if (tenths == Int.MIN_VALUE) throw IllegalStateException("battery temperature unavailable")
-                ret.put("value", tenths / 10.0)
-                invoke.resolve(ret)
-                return
-            }
-            val type = sensorType(args.sensor) ?: throw IllegalStateException("unknown sensor ${args.sensor}")
-            val manager = activity.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
-            val sensor = manager.getDefaultSensor(type) ?: throw IllegalStateException("this phone has no ${args.sensor} sensor")
-            // Callbacks on their own thread, so waiting here cannot block them.
-            val thread = android.os.HandlerThread("inferN-sensor").apply { start() }
-            val samples = java.util.Collections.synchronizedList(mutableListOf<FloatArray>())
-            val first = CountDownLatch(1)
-            val listener = object : android.hardware.SensorEventListener {
-                override fun onSensorChanged(event: android.hardware.SensorEvent) {
-                    samples.add(event.values.clone())
-                    first.countDown()
-                }
-                override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) {}
-            }
-            manager.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_GAME, android.os.Handler(thread.looper))
-            try {
-                if (args.sensor == "vibration") {
-                    Thread.sleep(2000)
-                } else if (!first.await(3, TimeUnit.SECONDS)) {
-                    throw IllegalStateException("the ${args.sensor} sensor sent nothing")
-                }
-            } finally {
-                manager.unregisterListener(listener)
-                thread.quitSafely()
-            }
-            val list = synchronized(samples) { samples.toList() }
-            if (list.isEmpty()) throw IllegalStateException("the ${args.sensor} sensor sent nothing")
-            val value = if (args.sensor == "vibration") {
-                // How much the phone shakes: the spread of acceleration magnitude, gravity removed.
-                val magnitudes = list.map { kotlin.math.sqrt((it[0] * it[0] + it[1] * it[1] + it[2] * it[2]).toDouble()) }
-                val mean = magnitudes.average()
-                kotlin.math.sqrt(magnitudes.map { (it - mean) * (it - mean) }.average())
-            } else {
-                list.last()[0].toDouble()
-            }
-            ret.put("value", Math.round(value * 100) / 100.0)
-        } catch (e: Exception) {
-            ret.put("error", e.message ?: "could not read the sensor")
-        }
-        invoke.resolve(ret)
-    }
-
-    // ---- the phone as a Bluetooth thermometer ---------------------------------
-    //
-    // Broadcasts a BTHome v2 temperature, the open format real thermometers
-    // use, so a desktop can be tested (or demoed) without one. Separate from
-    // the pairing broadcast.
-
-    private var sensorCallback: AdvertiseCallback? = null
-
-    private fun stopSensor() {
-        val callback = sensorCallback ?: return
-        try {
-            val manager = activity.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            manager.adapter?.bluetoothLeAdvertiser?.stopAdvertising(callback)
-        } catch (_: Exception) {
-        }
-        sensorCallback = null
-    }
-
-    @Command
-    fun bleSensor(invoke: Invoke) {
-        val args = invoke.parseArgs(BleSensorArgs::class.java)
-        val ret = JSObject()
-        stopSensor()
-        if (args.payload.isEmpty()) {
-            ret.put("status", "stopped")
-            invoke.resolve(ret)
-            return
-        }
-        try {
-            val missing = missingBlePermissions()
-            if (missing.isNotEmpty()) {
-                activity.requestPermissions(missing.toTypedArray(), BLE_PERMISSION_REQUEST)
-                throw IllegalStateException("Allow Nearby devices / Bluetooth, then try again")
-            }
-            val manager = activity.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            val adapter = manager.adapter ?: throw IllegalStateException("no Bluetooth adapter")
-            if (!adapter.isEnabled) throw IllegalStateException("Bluetooth is off")
-            val advertiser = adapter.bluetoothLeAdvertiser ?: throw IllegalStateException("this phone cannot advertise over Bluetooth LE")
-            val bytes = args.payload.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            val data = AdvertiseData.Builder()
-                .addServiceData(ParcelUuid.fromString("0000fcd2-0000-1000-8000-00805f9b34fb"), bytes)
-                .setIncludeDeviceName(false)
-                .build()
-            val response = AdvertiseData.Builder().setIncludeDeviceName(true).build()
-            val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                .setConnectable(false)
-                .build()
-            val started = CountDownLatch(1)
-            var failure: String? = null
-            val callback = object : AdvertiseCallback() {
-                override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                    started.countDown()
-                }
-
-                override fun onStartFailure(errorCode: Int) {
-                    failure = advertiseFailure(errorCode)
-                    started.countDown()
-                }
-            }
-            advertiser.startAdvertising(settings, data, response, callback)
-            started.await(3, TimeUnit.SECONDS)
-            failure?.let { throw IllegalStateException(it) }
-            sensorCallback = callback
-            ret.put("status", "broadcasting")
-        } catch (e: Exception) {
-            ret.put("error", e.message ?: "Could not broadcast")
-        }
-        invoke.resolve(ret)
     }
 
     // ---- offline hotspot ----------------------------------------------------

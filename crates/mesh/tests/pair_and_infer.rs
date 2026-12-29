@@ -240,56 +240,6 @@ async fn tapping_a_device_shows_its_code_there_and_the_code_pairs_them() {
     assert!(b.snapshot().me.pairing.is_none());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_workflow_runs_through_the_mesh_once_and_then_replays() {
-    let calls = Arc::new(AtomicU64::new(0));
-    let counter = calls.clone();
-    let model: Arc<dyn Provider> = Arc::new(CallbackProvider::new(
-        "nano",
-        || ProviderInfo {
-            id: "nano".into(), kind: "nano".into(), label: "nano".into(), models: vec!["nano-model".into()],
-            locality: Locality::OnDevice, tier: 1, ready: true, detail: "test".into(), max_context_tokens: Some(8192), constraints: vec![], features: vec!["structured".into()],
-        },
-        move |req| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            // The workflow demands greedy decoding and a schema; check both arrived.
-            assert_eq!(req.temperature, Some(0.0));
-            assert!(req.format.is_some() && req.seed.is_some());
-            Ok(GenerateResponse {
-                text: r#"{"corrective_actions":["Check door seals"],"log_entry":"Logged."}"#.into(),
-                provider_id: "nano".into(), model: "nano-model".into(), latency_ms: 1,
-            })
-        },
-    ));
-    let desk = node("wf", vec![model]).await;
-    desk.knowledge().put("Cold chain", "file", "cold.md", "Check the door seals when the cold room is warm.", "t").unwrap();
-    let input = serde_json::json!({"temp_c": 6.5, "minutes_above_limit": 20, "product": "dairy"});
-
-    let first = desk.run_workflow("cold-chain-triage", input.clone(), false).await.expect("run");
-    assert_eq!(first.output["severity"], "warning");
-    assert_eq!(first.output["corrective_actions"], serde_json::json!(["Check door seals"]));
-    assert_eq!(first.output["sources"], serde_json::json!(["cold.md"]));
-    assert!(!first.cached);
-
-    let replay = desk.run_workflow("cold-chain-triage", input.clone(), false).await.expect("replay");
-    assert!(replay.cached);
-    assert_eq!((replay.output_hash.clone(), calls.load(Ordering::SeqCst)), (first.output_hash.clone(), 1));
-
-    // Running again on purpose reproduces the same answer.
-    let fresh = desk.run_workflow("cold-chain-triage", input, true).await.expect("fresh");
-    assert!(!fresh.cached && fresh.output_hash == first.output_hash);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-
-    // A reading inside the limit needs no model at all.
-    let fine = desk.run_workflow("cold-chain-triage", serde_json::json!({"temp_c": 2}), false).await.unwrap();
-    assert_eq!(fine.output["severity"], "ok");
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert!(desk.run_workflow("cold-chain-triage", serde_json::json!({"temp_c": "hot"}), false).await.is_err());
-
-    // The same node analyses its library through the document-abstract workflow.
-    assert_eq!(desk.analyse_library(false), 1);
-}
-
 fn plain_provider(id: &'static str, features: Vec<String>, answer: &'static str, calls: Arc<AtomicU64>) -> Arc<dyn Provider> {
     Arc::new(CallbackProvider::new(
         id,
@@ -305,7 +255,7 @@ fn plain_provider(id: &'static str, features: Vec<String>, answer: &'static str,
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_model_must_prove_it_can_produce_checked_json_before_analysis_uses_it() {
+async fn a_model_must_prove_it_can_produce_checked_json() {
     let good = Arc::new(AtomicU64::new(0));
     let bad = Arc::new(AtomicU64::new(0));
     let capable = plain_provider("capable", vec![], r#"{"category":"leak","count":2,"summary":"Seals torn, oil leak."}"#, good.clone());
@@ -315,9 +265,6 @@ async fn a_model_must_prove_it_can_produce_checked_json_before_analysis_uses_it(
 
     // Nothing has been proven yet, so none of them is trusted with a schema.
     assert!(handheld.local_infos().iter().all(|i| !i.features.iter().any(|f| f == "structured")));
-    let analysis = handheld.run_workflow("document-abstract", serde_json::json!({"title": "t", "text": "x"}), false).await;
-    assert!(analysis.unwrap_err().contains("fixed format"), "an unproven model is refused");
-
     handheld.verify_pending();
     let by_id = |id: &str| handheld.checks().into_iter().find(|c| c.provider_id == id).unwrap();
     assert!(by_id("capable").structured && by_id("capable").definitive);
@@ -332,36 +279,6 @@ async fn a_model_must_prove_it_can_produce_checked_json_before_analysis_uses_it(
     // Checked once is enough; the next sweep does not ask again.
     handheld.verify_pending();
     assert_eq!(good.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_phone_hands_analysis_to_a_paired_device_whose_model_is_capable() {
-    let phone_calls = Arc::new(AtomicU64::new(0));
-    let desk_calls = Arc::new(AtomicU64::new(0));
-    let weak = plain_provider("nano", vec![], "not json at all", phone_calls.clone());
-    let strong = plain_provider("ollama", vec!["structured".into()], r#"{"summary":"Keeps the cooler cold.","topics":["cooling"],"terms":[],"questions":["How is it kept cold?"]}"#, desk_calls.clone());
-    let phone = node("handheld-2", vec![weak]).await;
-    let desk = node("desk-2", vec![strong]).await;
-    let code = desk.open_pairing().code;
-    phone.pair_blocking(&[format!("127.0.0.1:{}", desk.port())], &code).expect("pair");
-    desk.refresh_now().await;
-    phone.refresh_now().await;
-    phone.knowledge().put("Cooler", "note", "note", "The cooler is kept cold by a compressor.", "phone").unwrap();
-
-    assert_eq!(phone.analyse_library(false), 1);
-    // The analysis finishes in the background; wait for it.
-    for _ in 0..100 {
-        if !phone.analysis_status().running {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let status = phone.analysis_status();
-    assert_eq!((status.done, status.failed), (1, 0), "{status:?}");
-    assert_eq!(desk_calls.load(Ordering::SeqCst), 1, "the desk's model did the work");
-    assert_eq!(phone_calls.load(Ordering::SeqCst), 0, "the phone's own model was never asked");
-    let analysed = phone.knowledge().list().remove(0).abstraction.expect("analysis stored");
-    assert!(analysed.model.contains("desk-2"), "{}", analysed.model);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -386,141 +303,4 @@ async fn a_paired_device_is_reached_again_at_a_new_address() {
     let (a4, b_id) = (a.clone(), b.id().to_string());
     let garbage = tokio::task::spawn_blocking(move || a4.add_peer_addrs(&b_id, &["hello".into()])).await.unwrap();
     assert!(garbage.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_watch_alerts_paired_devices_and_one_acknowledgement_clears_it_everywhere() {
-    use aetherion_mesh::watch::{Status, Watch};
-    let watcher = node("watcher", vec![]).await;
-    let nurse = node("nurse", vec![]).await;
-    let code = nurse.open_pairing().code;
-    watcher.pair_blocking(&[format!("127.0.0.1:{}", nurse.port())], &code).expect("pairing");
-    watcher.refresh_now().await;
-    nurse.refresh_now().await;
-
-    let fridge = watcher
-        .watches()
-        .put(Watch { name: "Vaccine fridge".into(), zone: "Store room".into(), max: Some(8.0), min: Some(2.0), sustain_minutes: 0, workflow: None, ..Watch::default() }, 0)
-        .unwrap();
-
-    // Normal: the rules stop it, nothing else runs.
-    let normal = watcher.watch_value(&fridge.id, 4.5, 1.0, "test").await.unwrap();
-    assert_eq!(normal.status, Status::Normal);
-    assert_eq!(normal.steps.len(), 2, "{:?}", normal.steps);
-
-    // Out of range: no model here, no workflow, so it alerts on the rules.
-    let breach = watcher.watch_value(&fridge.id, 9.2, 1.0, "test").await.unwrap();
-    assert_eq!(breach.status, Status::Alert, "{:?}", breach.steps);
-    let people = breach.steps.iter().find(|s| s.level == 4).expect("people step");
-    assert!(people.detail.contains("1 paired device"), "{}", people.detail);
-    let alert_id = breach.alert_id.clone().expect("alert id");
-    assert!(nurse.watches().alerts().iter().any(|a| a.id == alert_id && a.acked_at.is_none()));
-
-    // The nurse acknowledges on their device; the watcher hears it.
-    nurse.ack_alert(&alert_id).expect("ack");
-    let mut cleared = false;
-    for _ in 0..40 {
-        if watcher.watches().alerts().iter().any(|a| a.id == alert_id && a.acked_by.as_deref() == Some("nurse")) {
-            cleared = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(cleared, "the watcher should learn of the acknowledgement");
-
-    // The nurse's device sees what the watcher is watching, and its value.
-    nurse.refresh_now().await;
-    let seen = nurse.snapshot().peers.into_iter().find(|p| p.node_id == watcher.id()).expect("watcher peer").watches;
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].name, "Vaccine fridge");
-    assert_eq!(seen[0].value, Some(9.2));
-    assert_eq!(seen[0].status, Some(Status::Alert));
-
-    // Still warm, but someone is on it: no second alert.
-    let after = watcher.watch_value(&fridge.id, 9.4, 1.0, "test").await.unwrap();
-    assert_eq!(after.status, Status::Alert);
-    assert!(after.alert_id.is_none());
-    assert_eq!(watcher.watches().alerts().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn watches_read_network_and_bluetooth_sensors() {
-    use aetherion_mesh::sensors::{bthome_payload, Advert};
-    use aetherion_mesh::watch::{Source, Status, Watch};
-    use std::io::{BufRead, BufReader, Write};
-
-    // A stand-in Home Assistant: answers only with the right token.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut authorized = false;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                    break;
-                }
-                authorized |= line.to_ascii_lowercase().starts_with("authorization: bearer ha-token");
-            }
-            let (status, body) = if authorized { ("200 OK", r#"{"entity_id":"sensor.fridge","state":"9.4","attributes":{"unit_of_measurement":"°C"}}"#) } else { ("401 Unauthorized", "{}") };
-            let mut out = stream;
-            let _ = write!(out, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-        }
-    });
-
-    let node = node("site", vec![]).await;
-    let url = format!("http://127.0.0.1:{port}/api/states/sensor.fridge");
-    let fridge = node
-        .watches()
-        .put(Watch { name: "Fridge".into(), max: Some(8.0), sustain_minutes: 0, workflow: None, source: Source::Http { url, path: "state".into(), token: Some("ha-token".into()) }, ..Watch::default() }, 0)
-        .unwrap();
-    node.check_watches();
-    let mut read = None;
-    for _ in 0..60 {
-        if let Some(latest) = node.watches().list().into_iter().find(|w| w.watch.id == fridge.id).and_then(|w| w.latest) {
-            read = Some(latest);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let read = read.expect("a network reading");
-    assert_eq!(read.value, Some(9.4));
-    assert!(read.source.starts_with("network · 127.0.0.1"), "{}", read.source);
-    let view = node.watches().list().into_iter().find(|w| w.watch.id == fridge.id).unwrap();
-    assert_eq!(view.assessment.unwrap().status, Status::Alert, "9.4 °C over an 8 °C limit");
-
-    // A Bluetooth thermometer broadcasting BTHome.
-    let probe = node
-        .watches()
-        .put(Watch { name: "Freezer".into(), min: Some(-25.0), max: Some(-15.0), source: Source::Ble { sensor: "AA:BB:CC".into(), label: None }, ..Watch::default() }, 0)
-        .unwrap();
-    assert!(node.watches().wants_ble_scan(0));
-    let payload: String = bthome_payload(-18.5, 90, 1).iter().map(|b| format!("{b:02x}")).collect();
-    let advert = Advert {
-        id: "AA:BB:CC".into(),
-        name: Some("probe".into()),
-        rssi: Some(-58),
-        service_data: [("0000fcd2-0000-1000-8000-00805f9b34fb".to_string(), payload)].into_iter().collect(),
-        ..Advert::default()
-    };
-    let noise = Advert { id: "other".into(), ..Advert::default() };
-    assert_eq!(node.ingest_adverts(vec![advert, noise]).await, 1);
-    let view = node.watches().list().into_iter().find(|w| w.watch.id == probe.id).unwrap();
-    assert_eq!(view.latest.as_ref().and_then(|r| r.value), Some(-18.5));
-    assert_eq!(view.assessment.unwrap().status, Status::Normal);
-    // The same sensor under a new address (a phone restarting its broadcast) is found by name.
-    let named = node
-        .watches()
-        .put(Watch { name: "By name".into(), interval_s: 5, source: Source::Ble { sensor: "old-address".into(), label: Some("probe".into()) }, ..Watch::default() }, 0)
-        .unwrap();
-    let payload: String = bthome_payload(5.5, 90, 2).iter().map(|b| format!("{b:02x}")).collect();
-    let moved = Advert { id: "new-address".into(), name: Some("probe ".into()), service_data: [("0000fcd2-0000-1000-8000-00805f9b34fb".to_string(), payload)].into_iter().collect(), ..Advert::default() };
-    node.ingest_adverts(vec![moved]).await;
-    let view = node.watches().list().into_iter().find(|w| w.watch.id == named.id).unwrap();
-    assert_eq!(view.latest.and_then(|r| r.value), Some(5.5));
-
-    let nearby = node.watches().nearby_sensors(aetherion_mesh::util::now_ms());
-    assert_eq!(nearby.len(), 2, "the old and the new address");
-    assert!(nearby.iter().all(|(r, _)| r.format == "bthome"));
 }

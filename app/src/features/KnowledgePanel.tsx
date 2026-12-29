@@ -1,47 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { IS_ANDROID, capableHost, type ContextItem } from "../lib/mesh";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { IS_ANDROID } from "../lib/mesh";
 import { useMesh } from "../lib/useMesh";
 import {
   formatSize,
   kindLabel,
   knowledge,
   timeAgo,
-  type DomainMap,
   type KnowledgeSource,
   type Library,
-  type Limit,
-  type StarterPack,
 } from "../lib/knowledge";
 import { Badge, Button, Card, Input, Segmented, Spinner, Stack, Switch, Text, TextArea, Title } from "../design/components";
 import { Icon } from "../design/icons";
 import { haptic } from "../lib/haptics";
-import type { Watch } from "../lib/watches";
-
-/** "1.1 to 4.4 °C", "at most −17.8 °C", "at least 5 °C". */
-function showLimit(limit: Limit): string {
-  const unit = limit.kind === "humidity" ? "%" : " °C";
-  const n = (v: number) => `${v < 0 ? "−" : ""}${Math.abs(v)}${unit}`;
-  if (limit.min != null && limit.max != null) return `${n(limit.min)} to ${n(limit.max)}`;
-  return limit.max != null ? `at most ${n(limit.max)}` : `at least ${n(limit.min!)}`;
-}
-
-/** A new watch with a limit's numbers, ready for a person to confirm. */
-function draftFrom(limit: Limit): Partial<Watch> {
-  return {
-    name: limit.subject.charAt(0).toUpperCase() + limit.subject.slice(1),
-    zone: limit.basis.source_title.replace(/\.[a-z0-9]+$/i, ""),
-    kind: limit.kind,
-    product: "other",
-    min: limit.min,
-    max: limit.max,
-    sustain_minutes: 10,
-    interval_s: 60,
-    workflow: null,
-    enabled: true,
-    basis: limit.basis,
-    source: { kind: "push" },
-  };
-}
 
 type AddTab = "files" | "web" | "note";
 type KindFilter = "all" | "file" | "photo" | "url" | "note";
@@ -62,20 +32,9 @@ const KIND_FILTERS: { value: KindFilter; label: string }[] = [
   { value: "note", label: "Notes" },
 ];
 
-/** Wrap the words of `query` that occur in `text` so the match is visible. */
-function highlight(text: string, query: string): ReactNode[] {
-  const words = [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2))];
-  if (!words.length) return [text];
-  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/s$/, ""));
-  const pattern = new RegExp(`(${escaped.join("|")})`, "giu");
-  return text.split(pattern).map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
-}
-
-function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; onRemoved: () => void; onWatch?: (draft: Partial<Watch>) => void }) {
+function SourceRow({ source, onRemoved }: { source: KnowledgeSource; onRemoved: () => void }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [limits, setLimits] = useState<Limit[] | null>(null);
-  const [finding, setFinding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,19 +47,6 @@ function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; on
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function findLimits() {
-    if (limits !== null) return setLimits(null);
-    setFinding(true);
-    setError(null);
-    try {
-      setLimits((await knowledge.limits(source.id)).limits);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setFinding(false);
     }
   }
 
@@ -121,16 +67,7 @@ function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; on
         <div className="row-title">
           <span>{source.title}</span>
           <Badge tone="neutral">{kindLabel(source.kind)}</Badge>
-          {source.abstraction && <Badge tone="info">analysed</Badge>}
         </div>
-        {source.abstraction && (
-          <>
-            <span className="t-small" style={{ overflowWrap: "anywhere" }}>{source.abstraction.summary}</span>
-            <div className="row wrap" style={{ gap: 4 }}>
-              {source.abstraction.topics.slice(0, 6).map((topic) => <Badge key={topic} tone="neutral">{topic}</Badge>)}
-            </div>
-          </>
-        )}
         <span className="t-small t-muted" style={{ overflowWrap: "anywhere" }}>
           {source.kind !== "note" && <>{source.origin} · </>}
           {source.chunks} passage{source.chunks === 1 ? "" : "s"} · {formatSize(source.characters)}
@@ -139,24 +76,6 @@ function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; on
         {error && <span className="t-small" style={{ color: "var(--error)" }}>{error}</span>}
         {preview !== null && (
           <div className="excerpt">{preview.slice(0, 4000)}{preview.length > 4000 ? "\n…" : ""}</div>
-        )}
-        {finding && <span className="t-small t-muted"><Spinner /> Reading the limits this document states…</span>}
-        {limits !== null && (
-          <div className="limits">
-            {limits.length === 0 && <span className="t-small t-muted">No temperature or humidity limits found.</span>}
-            {limits.map((limit, index) => (
-              <div key={index} className="limit">
-                <div className="row" style={{ gap: "var(--space-2)", alignItems: "baseline" }}>
-                  <strong>{limit.subject}</strong>
-                  <span className="limit-value">{showLimit(limit)}</span>
-                  <span className="grow" />
-                  {onWatch && <Button variant="ghost" onClick={() => onWatch(draftFrom(limit))}><Icon name="eye" small /> Watch this</Button>}
-                </div>
-                <span className="t-small t-muted limit-quote">“{limit.basis.quote}”</span>
-              </div>
-            ))}
-            {limits.length > 0 && <span className="t-small t-faint">Each number was checked against the sentence it came from. Confirm before relying on it.</span>}
-          </div>
         )}
       </div>
       <div className="actions">
@@ -170,9 +89,6 @@ function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; on
             <button className="icon-btn" onClick={() => void togglePreview()} aria-label={`Preview ${source.title}`} aria-expanded={preview !== null}>
               {loading ? <Spinner /> : <Icon name={preview !== null ? "x" : "eye"} small />}
             </button>
-            <button className="icon-btn" onClick={() => void findLimits()} aria-label={`Find limits in ${source.title}`} aria-expanded={limits !== null} title="Find limits">
-              {finding ? <Spinner /> : <Icon name="sliders" small />}
-            </button>
             <button className="icon-btn" onClick={() => setConfirming(true)} aria-label={`Remove ${source.title}`}>
               <Icon name="trash" small />
             </button>
@@ -183,7 +99,7 @@ function SourceRow({ source, onRemoved, onWatch }: { source: KnowledgeSource; on
   );
 }
 
-export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) => void } = {}) {
+export function KnowledgePanel() {
   const { snapshot } = useMesh();
   const [library, setLibrary] = useState<Library | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -196,16 +112,8 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  // On a phone the topic list starts at two rows.
-  const [allTopics, setAllTopics] = useState(false);
   const [kind, setKind] = useState<KindFilter>("all");
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ContextItem[] | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [domains, setDomains] = useState<DomainMap | null>(null);
-  const [packs, setPacks] = useState<StarterPack[]>([]);
-  const [showGlossary, setShowGlossary] = useState(false);
-  const [glossaryFilter, setGlossaryFilter] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const [describePhotos, setDescribePhotos] = useState(true);
@@ -214,10 +122,7 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
 
   const load = useCallback(async () => {
     try {
-      const [list, map, available] = await Promise.all([knowledge.list(), knowledge.domains(), knowledge.packs().catch(() => ({ packs: [] }))]);
-      setLibrary(list);
-      setDomains(map.domains);
-      setPacks(available.packs);
+      setLibrary(await knowledge.list());
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -230,19 +135,10 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
   const peerState = snapshot?.peers.map((peer) => `${peer.online}${peer.knowledge_synced}`).join();
   useEffect(() => { void load(); }, [load, digest, peerState]);
 
-  const analysis = library?.analysis;
-  // Follow the local model's progress while it works through the library.
-  useEffect(() => {
-    if (!analysis?.running) return;
-    const timer = setInterval(() => void load(), 2500);
-    return () => clearInterval(timer);
-  }, [analysis?.running, load]);
-
   const ocrEngine = snapshot?.me.ocr ?? null;
   const ocrPeer = snapshot?.peers.find((peer) => peer.online && peer.ocr);
   const visionEngine = snapshot?.me.vision ?? null;
   const visionPeer = snapshot?.peers.find((peer) => peer.online && peer.vision);
-  const host = snapshot ? capableHost(snapshot) : null;
 
   async function ingestFiles(files: File[]) {
     // Folder picks include hidden files such as .DS_Store; skip them.
@@ -285,15 +181,6 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
     }
   }
 
-  async function search() {
-    if (!query.trim()) return setResults(null);
-    try {
-      setResults((await knowledge.search(query.trim(), 6)).results);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }
-
   async function syncNow() {
     setSyncing(true);
     try {
@@ -312,13 +199,8 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
     const needle = filter.trim().toLowerCase();
     return sources.filter((source) =>
       (kind === "all" || source.kind === kind)
-      && (!needle || `${source.title} ${source.origin} ${source.author} ${source.abstraction?.topics.join(" ") ?? ""}`.toLowerCase().includes(needle)));
+      && (!needle || `${source.title} ${source.origin} ${source.author}`.toLowerCase().includes(needle)));
   }, [sources, filter, kind]);
-  const glossary = useMemo(() => {
-    const needle = glossaryFilter.trim().toLowerCase();
-    return (domains?.glossary ?? []).filter((entry) => !needle || `${entry.term} ${entry.definition}`.toLowerCase().includes(needle));
-  }, [domains, glossaryFilter]);
-  const starter = packs.find((pack) => pack.installed < pack.documents);
   const pending = queue.filter((item) => item.state === "queued" || item.state === "reading").length;
 
   return (
@@ -327,8 +209,7 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
         <Stack gap="var(--space-1)">
           <h1>Library</h1>
           <Text muted>
-            Every device keeps a full copy and paired devices sync automatically, so answers are grounded in the same
-            sources everywhere, online or not.
+            Documents you add here are copied to every paired device, so answers can use them online or not.
           </Text>
         </Stack>
         <Button variant="secondary" onClick={() => void syncNow()} disabled={syncing || !library?.replicas.some((r) => r.online)}>
@@ -339,119 +220,15 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
       {error && <div className="callout callout-error" role="alert">{error}</div>}
       {notice && <div className="callout callout-success" role="status">{notice}</div>}
 
-      <div className="grid-stats">
-        <div className="stat"><span className="t-small t-muted">Sources</span><span className="stat-value">{library?.stats.sources ?? "–"}</span></div>
-        <div className="stat"><span className="t-small t-muted">Passages indexed</span><span className="stat-value">{library?.stats.chunks ?? "–"}</span></div>
-        <div className="stat"><span className="t-small t-muted">Text</span><span className="stat-value">{library ? formatSize(library.stats.characters).replace(" chars", "") : "–"}</span></div>
-        <div className="stat">
-          <span className="t-small t-muted">Copies</span>
-          <div className="row wrap" style={{ gap: 6, paddingTop: 4 }}>
-            <Badge tone="success">{snapshot?.me.name ?? "this device"}</Badge>
-            {library?.replicas.map((replica) => (
-              <Badge key={replica.node_id} tone={!replica.online ? "neutral" : replica.in_sync ? "success" : "warning"}>
-                {replica.name} · {!replica.online ? "offline" : replica.in_sync ? "in sync" : replica.in_sync === false ? "syncing" : "older app"}
-              </Badge>
-            ))}
-          </div>
-        </div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        <span className="t-small t-muted">Copies on</span>
+        <Badge tone="success">{snapshot?.me.name ?? "this device"}</Badge>
+        {library?.replicas.map((replica) => (
+          <Badge key={replica.node_id} tone={!replica.online ? "neutral" : replica.in_sync ? "success" : "warning"}>
+            {replica.name} · {!replica.online ? "offline" : replica.in_sync ? "in sync" : replica.in_sync === false ? "syncing" : "older app"}
+          </Badge>
+        ))}
       </div>
-
-      {starter && (
-        <Card>
-          <div className="row wrap" style={{ gap: "var(--space-3)", justifyContent: "space-between" }}>
-            <Stack gap="var(--space-1)" className="grow">
-              <Title>{starter.name}</Title>
-              <Text size="small" muted>{starter.description}</Text>
-              <Text size="small" muted>
-                {starter.documents} written reference documents. The local model then reads them and maps their topics and terms. Edit or remove any of them later.
-              </Text>
-            </Stack>
-            <Button variant="primary" disabled={busy}
-              onClick={() => void run(async () => `Installed ${(await knowledge.seed(starter.id)).installed} documents. The local model is analysing them now.`)}>
-              {starter.installed ? "Install the rest" : "Install starter pack"}
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {library && (analysis?.running || (domains?.pending ?? 0) > 0) && (
-        <div className="callout" role="status">
-          <div className="analysis-bar">
-            {analysis?.running ? <Spinner /> : <Icon name="bolt" small />}
-            <span className="grow">
-              {analysis?.running
-                ? `Reading sources with the local model: ${analysis.done} of ${analysis.total}${analysis.failed ? `, ${analysis.failed} failed` : ""}.`
-                : `${domains?.pending} source${domains?.pending === 1 ? " has" : "s have"} not been analysed. Analysis adds a summary, topics and key terms, which also helps retrieval.`}
-              <span className="t-small t-muted" style={{ display: "block" }}>
-                {host
-                  ? `Runs on ${host.node} · ${host.model}${host.remote ? " (a connected device, because it has the strongest model that passed the format check)" : ""}.`
-                  : "No model has passed the format check yet, so documents can't be summarised. Connect a device with a stronger model."}
-              </span>
-              {!analysis?.running && analysis?.last_error && <span className="t-small t-muted"> Last attempt: {analysis.last_error}</span>}
-            </span>
-            {!analysis?.running && (
-              <Button variant="secondary" disabled={!host} onClick={() => void run(async () => { const { queued } = await knowledge.analyse(); return queued ? `Analysing ${queued} sources in the background.` : "Nothing to analyse."; })}>
-                Analyse now
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {domains && domains.analysed > 0 && (
-        <Card>
-          <Stack gap="var(--space-3)">
-            <div className="row wrap" style={{ justifyContent: "space-between", gap: "var(--space-2)" }}>
-              <Title>What your library covers</Title>
-              <div className="row wrap" style={{ gap: 6 }}>
-                <Badge tone="neutral">{domains.analysed} analysed</Badge>
-                <button className="chip" disabled={analysis?.running}
-                  onClick={() => void run(async () => { await knowledge.analyse(true); return "Re-analysing every source in the background."; })}>
-                  <Icon name="retry" small /><span>Re-analyse all</span>
-                </button>
-              </div>
-            </div>
-            <div className={`row wrap chips ${allTopics ? "" : "chips-collapsed"}`} style={{ gap: 6 }}>
-              {domains.topics.slice(0, 40).map((entry) => (
-                <button key={entry.topic} className={`chip ${filter.toLowerCase() === entry.topic.toLowerCase() ? "active" : ""}`}
-                  title={entry.sources.join(", ")} onClick={() => { setFilter(filter.toLowerCase() === entry.topic.toLowerCase() ? "" : entry.topic); setKind("all"); }}>
-                  <span>{entry.topic}</span>
-                  {entry.sources.length > 1 && <span className="t-faint">{entry.sources.length}</span>}
-                </button>
-              ))}
-            </div>
-            {domains.topics.length > 8 && (
-              <button className="chip phone-only" style={{ alignSelf: "flex-start" }} onClick={() => setAllTopics((v) => !v)}>
-                {allTopics ? "Show fewer" : `Show all ${Math.min(40, domains.topics.length)} topics`}
-              </button>
-            )}
-            {domains.glossary.length > 0 && (
-              <div className="stack" style={{ gap: "var(--space-2)" }}>
-                <button className="chip" style={{ alignSelf: "flex-start" }} aria-expanded={showGlossary} onClick={() => setShowGlossary((open) => !open)}>
-                  <Icon name="note" small /><span>Glossary · {domains.glossary.length} terms</span>
-                </button>
-                {showGlossary && (
-                  <>
-                    <Input placeholder="Search terms…" value={glossaryFilter} aria-label="Search glossary" onChange={(event) => setGlossaryFilter(event.target.value)} />
-                    <div className="rows" style={{ maxHeight: 320, overflowY: "auto" }}>
-                      {glossary.slice(0, 80).map((entry) => (
-                        <div key={entry.term} className="rowitem" style={{ padding: "var(--space-2) var(--space-4)" }}>
-                          <div className="body">
-                            <span style={{ fontWeight: 500 }}>{entry.term}</span>
-                            <span className="t-small t-muted">{entry.definition}</span>
-                            <span className="t-small t-faint">{entry.source}</span>
-                          </div>
-                        </div>
-                      ))}
-                      {glossary.length === 0 && <div className="rowitem"><Text muted>No term matches.</Text></div>}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </Stack>
-        </Card>
-      )}
 
       <Card>
         <Stack gap="var(--space-4)">
@@ -555,7 +332,7 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
           {tab === "note" && (
             <Stack gap="var(--space-2)">
               <Input placeholder="Title" value={title} aria-label="Note title" onChange={(event) => setTitle(event.target.value)} />
-              <TextArea placeholder="Paste a procedure, transcript, or reference text…" value={body} aria-label="Note text"
+              <TextArea placeholder="Paste or write anything…" value={body} aria-label="Note text"
                 style={{ minHeight: 120 }} onChange={(event) => setBody(event.target.value)} />
               <div>
                 <Button variant="primary" disabled={!title.trim() || !body.trim() || busy}
@@ -574,28 +351,6 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
         </Stack>
       </Card>
 
-      <Card>
-        <Stack gap="var(--space-3)">
-          <Title>Test retrieval</Title>
-          <div className="chat-input-row">
-            <Input placeholder="What would the model be shown for this question?" value={query} aria-label="Retrieval query"
-              onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && void search()} />
-            <Button variant="secondary" onClick={() => void search()} disabled={!query.trim()}><Icon name="search" small /> Search</Button>
-          </div>
-          {results?.length === 0 && <Text size="small" muted>Nothing in your documents matches. The answer would not have sources.</Text>}
-          {results?.map((result, index) => (
-            <Stack key={index} gap="var(--space-1)">
-              <div className="row" style={{ gap: "var(--space-2)" }}>
-                <span className="scorebar" title={`Relevance ${Math.round(result.score * 100)}%`}><span style={{ width: `${Math.round(result.score * 100)}%` }} /></span>
-                <Text size="small">{result.title}</Text>
-                <Text size="small" muted>{Math.round(result.score * 100)}%</Text>
-              </div>
-              <div className="excerpt">{highlight(result.body.slice(0, 600), query)}{result.body.length > 600 ? "…" : ""}</div>
-            </Stack>
-          ))}
-        </Stack>
-      </Card>
-
       <Stack gap="var(--space-3)">
         <div className="row wrap" style={{ gap: "var(--space-3)", justifyContent: "space-between" }}>
           <Title>Sources ({visible.length}{visible.length !== sources.length ? ` of ${sources.length}` : ""})</Title>
@@ -609,7 +364,7 @@ export function KnowledgePanel({ onWatch }: { onWatch?: (draft: Partial<Watch>) 
         )}
         {visible.length > 0 && (
           <div className="rows">
-            {visible.map((source) => <SourceRow key={source.id} source={source} onRemoved={() => void load()} onWatch={onWatch} />)}
+            {visible.map((source) => <SourceRow key={source.id} source={source} onRemoved={() => void load()} />)}
           </div>
         )}
         {sources.length > 0 && visible.length === 0 && <Text muted>No source matches this filter.</Text>}

@@ -1,6 +1,5 @@
 // One live connection to this device's mesh node, shared by every screen.
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { play } from "./sound";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { mesh, type Snapshot } from "./mesh";
 
 interface MeshState {
@@ -15,24 +14,6 @@ const MeshContext = createContext<MeshState>({ snapshot: null, live: false, refr
 export function MeshProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [live, setLive] = useState(false);
-  // Which peers were known, and which online, at the last snapshot.
-  const seen = useRef<Map<string, boolean> | null>(null);
-
-  useEffect(() => {
-    if (!snapshot) return;
-    const now = new Map(snapshot.peers.map((peer) => [peer.node_id, peer.online]));
-    const before = seen.current;
-    seen.current = now;
-    if (!before) return; // First look: nothing changed, it was just loaded.
-    let cue: "paired" | "connect" | "disconnect" | null = null;
-    for (const [id, online] of now) {
-      if (!before.has(id)) cue = "paired";
-      else if (online && !before.get(id) && cue !== "paired") cue = "connect";
-      else if (!online && before.get(id) && !cue) cue = "disconnect";
-    }
-    if (cue) play(cue);
-  }, [snapshot]);
-
   const refresh = useCallback(async () => {
     try {
       setSnapshot(await mesh.state());

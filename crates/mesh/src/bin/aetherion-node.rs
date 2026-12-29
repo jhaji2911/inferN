@@ -1,7 +1,7 @@
 //! Standalone AMP node: runs a node with local providers and serves both the
 //! peer protocol and the control API on one port.
 
-use aetherion_mesh::{Node, NodeConfig, OllamaProvider, OpenCodeProvider, Provider};
+use aetherion_mesh::{Node, NodeConfig, OllamaProvider, Provider};
 use std::{path::PathBuf, sync::Arc};
 
 #[tokio::main]
@@ -18,11 +18,7 @@ async fn main() {
     let mut cfg = NodeConfig::new(data_dir, name);
     cfg.port = port;
 
-    let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
-    providers.push(Arc::new(OllamaProvider::from_env()));
-    if let Some(opencode) = OpenCodeProvider::discover(&std::env::current_dir().unwrap_or_default()) {
-        providers.push(Arc::new(opencode));
-    }
+    let providers: Vec<Arc<dyn Provider>> = vec![Arc::new(OllamaProvider::from_env())];
 
     match Node::start(cfg, providers).await {
         Ok(node) => {

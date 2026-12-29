@@ -53,16 +53,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aetherion-cell"
-version = "0.1.0-beta"
-dependencies = [
- "aetherion-event",
- "aetherion-infer",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "aetherion-device"
 version = "0.1.0-beta"
 dependencies = [
@@ -73,23 +63,6 @@ dependencies = [
  "tauri-plugin",
  "tokio",
  "uuid",
-]
-
-[[package]]
-name = "aetherion-event"
-version = "0.1.0-beta"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "ryu",
- "serde",
-]
-
-[[package]]
-name = "aetherion-infer"
-version = "0.1.0-beta"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -122,9 +95,6 @@ dependencies = [
 name = "aetherion-server"
 version = "0.1.0-beta"
 dependencies = [
- "aetherion-cell",
- "aetherion-event",
- "aetherion-infer",
  "aetherion-mesh",
  "axum",
  "serde",

@@ -55,72 +55,7 @@ where
         "sources": node.knowledge().list(),
         "stats": node.knowledge().stats(),
         "replicas": node.knowledge_replicas(),
-        "analysis": node.analysis_status(),
     }))
-}
-
-async fn domains<S>(State(state): State<S>) -> Json<Value>
-where
-    Arc<Node>: FromRef<S>,
-{
-    let node = Arc::<Node>::from_ref(&state);
-    Json(json!({ "domains": node.knowledge().domains(), "analysis": node.analysis_status() }))
-}
-
-/// Start the local model summarising every source that has not been analysed.
-#[derive(Deserialize, Default)]
-struct AnalyseRequest {
-    /// Analyse every source again, not only the new ones.
-    #[serde(default)]
-    redo: bool,
-}
-
-async fn analyse<S>(State(state): State<S>, body: Option<Json<AnalyseRequest>>) -> Json<Value>
-where
-    Arc<Node>: FromRef<S>,
-{
-    let node = Arc::<Node>::from_ref(&state);
-    let queued = node.analyse_library(body.map_or(false, |Json(req)| req.redo));
-    Json(json!({ "queued": queued, "analysis": node.analysis_status() }))
-}
-
-async fn packs<S>(State(state): State<S>) -> Json<Value>
-where
-    Arc<Node>: FromRef<S>,
-{
-    Json(json!({ "packs": crate::seed::list(Arc::<Node>::from_ref(&state).knowledge()) }))
-}
-
-#[derive(Deserialize)]
-struct SeedRequest {
-    pack: String,
-    /// Also start the local model analysing the new sources.
-    #[serde(default = "yes")]
-    analyse: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-async fn seed<S>(State(state): State<S>, Json(req): Json<SeedRequest>) -> Result<Json<Value>, ApiError>
-where
-    Arc<Node>: FromRef<S>,
-{
-    let node = Arc::<Node>::from_ref(&state);
-    let installed = crate::seed::install(node.knowledge(), &req.pack, node.name()).map_err(bad)?;
-    node.knowledge_changed(format!("Installed {} starter documents", installed.len()));
-    let queued = if req.analyse { node.analyse_library(false) } else { 0 };
-    Ok(Json(json!({ "installed": installed.len(), "analysing": queued })))
-}
-
-/// Limits the source states, for a person to turn into watches.
-async fn limits<S>(State(state): State<S>, Path(id): Path<String>) -> Result<Json<Value>, ApiError>
-where
-    Arc<Node>: FromRef<S>,
-{
-    let limits = Arc::<Node>::from_ref(&state).suggest_limits(&id).await.map_err(bad)?;
-    Ok(Json(json!({ "limits": limits })))
 }
 
 async fn get_source<S>(State(state): State<S>, Path(id): Path<String>) -> Result<Json<KnowledgeSource>, ApiError>
@@ -141,7 +76,6 @@ where
     let node = Arc::<Node>::from_ref(&state);
     let source = node.knowledge().put(&req.title, "note", "note", &ingest::tidy(&req.body), node.name()).map_err(bad)?;
     node.knowledge_changed(format!("Added note “{}”", source.title));
-    node.publish("source.added", json!({ "source": source }));
     Ok(Json(json!({ "source": source })))
 }
 
@@ -196,10 +130,7 @@ where
         .await
         .unwrap_or_else(|e| Err(format!("could not read this file: {e}")));
         results.push(match outcome {
-            Ok(source) => {
-                node.publish("source.added", json!({ "source": source }));
-                json!({ "file": filename, "source": source, "bytes": size })
-            }
+            Ok(source) => json!({ "file": filename, "source": source, "bytes": size }),
             Err(error) => json!({ "file": filename, "error": error }),
         });
     }
@@ -229,7 +160,6 @@ where
     .map_err(|e| bad(format!("could not read that document: {e}")))?
     .map_err(bad)?;
     node.knowledge_changed(format!("Ingested web source “{}”", source.title));
-    node.publish("source.added", json!({ "source": source }));
     Ok(Json(json!({ "source": source })))
 }
 
@@ -241,7 +171,6 @@ where
     let removed = node.knowledge().remove(&id).map_err(bad)?;
     if removed {
         node.knowledge_changed("Removed a source".into());
-        node.publish("source.removed", json!({ "id": id }));
     }
     Ok(Json(json!({ "removed": removed })))
 }
@@ -276,9 +205,5 @@ where
         .route("/upload", post(upload::<S>).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)))
         .route("/search", post(search::<S>))
         .route("/sync", post(sync::<S>))
-        .route("/domains", get(domains::<S>))
-        .route("/analyse", post(analyse::<S>))
-        .route("/seed", get(packs::<S>).post(seed::<S>))
         .route("/:id", get(get_source::<S>).delete(remove::<S>))
-        .route("/:id/limits", post(limits::<S>))
 }
