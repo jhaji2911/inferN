@@ -4,9 +4,10 @@
 devices you already own so they can share local AI models and one library of documents. Your
 phone asks, your laptop answers, and your documents and questions stay on your devices.
 
-[![inferN on a Mac and a Pixel 9: devices, the shared library, and questions answered by either one's model](docs/media/real-pixel-tour.gif)](https://infern.pune411.workers.dev/#demo)
+[![inferN on a Mac, a Pixel 9 and an Amazfit watch: devices, the shared library, and questions answered by the Mac's or the phone's model](docs/media/tour-with-watch.gif)](https://infern.pune411.workers.dev/#demo)
 
-*A real Mac and Pixel 9 on one Wi-Fi network. Navigation is sped up where marked; answers are in real time.*
+*A real Mac and Pixel 9 on one Wi-Fi network. Navigation is sped up where marked; answers are in real time.
+The watch scene is made from screenshots of a real Amazfit Active 2.*
 
 > **Status: early.** It works for 2–3 devices on one network with the app open. See
 > [Limits](#limits).
