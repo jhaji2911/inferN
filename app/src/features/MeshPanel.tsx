@@ -5,6 +5,7 @@ import {
   mesh,
   requestBlePermissions,
   tauriCall,
+  type Accessory,
   type NearbyView,
   type PeerView,
   type ProviderInfo,
@@ -80,11 +81,18 @@ function ProviderBadges({ providers }: { providers: ProviderInfo[] }) {
 
 /** You in the middle, other devices around you. Tap one to connect or use it. */
 function Radar({ snapshot, entries, onPick }: { snapshot: Snapshot; entries: Entry[]; onPick: (entry: Entry) => void }) {
-  const count = entries.length;
-  const placed = entries.map((entry, index) => {
+  const accessories: Accessory[] = snapshot.accessories ?? [];
+  const count = entries.length + accessories.length;
+  const at = (index: number) => {
     // Spread evenly; a lone device sits upper left so it never hides the centre.
     const angle = ((count === 1 ? -140 : -90 + (360 * index) / count) * Math.PI) / 180;
-    return { entry, x: 50 + Math.cos(angle) * 37, y: 50 + Math.sin(angle) * 35 };
+    return { x: 50 + Math.cos(angle) * 37, y: 50 + Math.sin(angle) * 35 };
+  };
+  const placed = entries.map((entry, index) => ({ entry, ...at(index) }));
+  const worn = accessories.map((accessory, index) => {
+    // A watch hangs off the device it goes through, not off this one.
+    const host = placed.find(({ entry }) => entry.key === accessory.via_id) ?? { x: 50, y: 50 };
+    return { accessory, host, ...at(entries.length + index) };
   });
   return (
     <div className="radar" role="group" aria-label="Devices around you">
@@ -94,6 +102,9 @@ function Radar({ snapshot, entries, onPick }: { snapshot: Snapshot; entries: Ent
         {placed.map(({ entry, x, y }) => entry.state !== "offline" || entry.peer
           ? <line key={entry.key} className={entry.state} x1="50" y1="50" x2={x} y2={y} />
           : null)}
+        {worn.map(({ accessory, host, x, y }) => (
+          <line key={`${accessory.via_id}/${accessory.id}`} className="online" x1={host.x} y1={host.y} x2={x} y2={y} />
+        ))}
       </svg>
       <div className="radar-node me" style={{ left: "50%", top: "50%" }}>
         <span className="bubble"><Icon name={isPhone(snapshot.me.name, snapshot.me.platform) ? "phone" : "desktop"} /></span>
@@ -105,6 +116,13 @@ function Radar({ snapshot, entries, onPick }: { snapshot: Snapshot; entries: Ent
           <span className="bubble"><Icon name={isPhone(entry.name, entry.platform) ? "phone" : "desktop"} /></span>
           <span className="tag"><span className="name">{entry.name}</span><span className="state">{entry.detail}</span></span>
         </button>
+      ))}
+      {worn.map(({ accessory, x, y }) => (
+        <div key={`${accessory.via_id}/${accessory.id}`} className="radar-node online" style={{ left: `${x}%`, top: `${y}%`, cursor: "default" }}
+          title={`${accessory.name}, through ${accessory.via}`}>
+          <span className="bubble"><Icon name="watch" /></span>
+          <span className="tag"><span className="name">{accessory.name}</span><span className="state">seen {timeAgo(accessory.last_seen)}</span></span>
+        </div>
       ))}
       {count === 0 && (
         <div className="stack" style={{ position: "absolute", left: 0, right: 0, bottom: 4, alignItems: "center", textAlign: "center", zIndex: 2 }}>
@@ -191,7 +209,7 @@ function DeviceSheet({
     return (
       <Sheet title={peer.name} onClose={onClose}>
         <div className="row-title">
-          <span className={`avatar ${peer.online ? "online" : ""}`}><Icon name={isPhone(peer.name) ? "phone" : "desktop"} /></span>
+          <span className={`avatar ${peer.online ? "online" : ""}`}><Icon name={isPhone(peer.name, peer.platform) ? "phone" : "desktop"} /></span>
           <Badge tone={peer.online ? "success" : "neutral"}>{peer.online ? "connected" : "offline"}</Badge>
           {peer.online && peer.rtt_ms != null && <Badge tone="neutral">{peer.rtt_ms} ms</Badge>}
         </div>
@@ -353,7 +371,7 @@ export function MeshPanel({ onAskOn }: { onAskOn: (nodeId: string) => void }) {
     const out: Entry[] = snapshot.peers.map((peer) => {
       const ble = bleFound.find((device) => device.node_id === peer.node_id);
       return {
-        key: peer.node_id, name: peer.name, state: peer.online ? "online" : "offline", peer, ble,
+        key: peer.node_id, name: peer.name, platform: peer.platform, state: peer.online ? "online" : "offline", peer, ble,
         detail: peer.online
           ? `Connected${peer.rtt_ms != null ? ` · ${peer.rtt_ms} ms` : ""}`
           : ble?.hotspot ? "Offline hotspot nearby · tap to join" : "Offline",

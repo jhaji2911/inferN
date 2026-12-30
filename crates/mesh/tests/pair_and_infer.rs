@@ -2,7 +2,7 @@
 //! the sealed channel, and share inference while the privacy policy is enforced.
 
 use aetherion_mesh::{
-    node::{InferRequest, NodeConfig},
+    node::{AccessoryHello, InferRequest, NodeConfig},
     protocol::{GenerateResponse, Locality, Privacy, ProviderInfo},
     CallbackProvider, Node, Provider, Strategy,
 };
@@ -303,4 +303,38 @@ async fn a_paired_device_is_reached_again_at_a_new_address() {
     let (a4, b_id) = (a.clone(), b.id().to_string());
     let garbage = tokio::task::spawn_blocking(move || a4.add_peer_addrs(&b_id, &["hello".into()])).await.unwrap();
     assert!(garbage.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_device_and_its_watch_show_up_on_paired_devices() {
+    let start = |dir: std::path::PathBuf, name: &'static str| async move {
+        let mut cfg = NodeConfig::new(dir, name);
+        cfg.discovery = false;
+        cfg.port = 0;
+        cfg.refresh_every = std::time::Duration::from_secs(600);
+        Node::start(cfg, vec![]).await.expect("start node")
+    };
+    let dir = std::env::temp_dir().join(format!("amp-test-{}-renamed", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let phone = start(dir.clone(), "phone").await;
+    let mac = node("mac", vec![]).await;
+    let code = phone.open_pairing().code;
+    mac.pair_blocking(&[format!("127.0.0.1:{}", phone.port())], &code).expect("pair");
+    assert_eq!(mac.snapshot().peers[0].name, "phone");
+
+    phone.shutdown();
+    let phone = start(dir, "Asha's Pixel").await;
+    phone.accessory_seen(AccessoryHello { id: "w1".into(), name: "Amazfit Active 2".into(), kind: "watch".into() });
+    phone.accessory_seen(AccessoryHello { id: "w1".into(), name: "Amazfit Active 2".into(), kind: "watch".into() });
+    let (m, id, port) = (mac.clone(), phone.id().to_string(), phone.port());
+    let online = tokio::task::spawn_blocking(move || m.add_peer_addrs(&id, &[format!("127.0.0.1:{port}")])).await.unwrap();
+    assert!(online.expect("known device"));
+
+    let seen = mac.snapshot();
+    assert_eq!(seen.peers[0].name, "Asha's Pixel");
+    assert_eq!(seen.peers[0].platform, std::env::consts::OS);
+    assert_eq!(seen.accessories.len(), 1, "one watch, however often it says hello");
+    assert_eq!((seen.accessories[0].accessory.name.as_str(), seen.accessories[0].via.as_str()), ("Amazfit Active 2", "Asha's Pixel"));
+    let json = serde_json::to_value(&seen).unwrap();
+    assert_eq!(json["accessories"][0]["name"], "Amazfit Active 2", "flat, as the app reads it");
 }

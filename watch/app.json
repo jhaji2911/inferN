@@ -1,0 +1,29 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 24436,
+    "appName": "inferN",
+    "appType": "app",
+    "version": { "code": 4, "name": "0.0.4" },
+    "icon": "icon.png",
+    "vender": "inferN",
+    "description": "Ask inferN from your watch"
+  },
+  "permissions": ["data:os.device.info"],
+  "runtime": {
+    "apiVersion": { "compatible": "4.0", "target": "4.0", "minVersion": "4.0" }
+  },
+  "debug": true,
+  "targets": {
+    "common": {
+      "module": {
+        "page": { "pages": ["page/index"] },
+        "app-side": { "path": "app-side/index" }
+      },
+      "platforms": [{ "st": "r" }],
+      "designWidth": 466
+    }
+  },
+  "i18n": { "en-US": { "appName": "inferN" } },
+  "defaultLanguage": "en-US"
+}

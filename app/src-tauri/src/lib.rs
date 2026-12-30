@@ -221,7 +221,10 @@ pub fn run() {
                     .app_data_dir()
                     .unwrap_or_else(|_| std::env::temp_dir());
 
-                let cfg = aetherion_mesh::NodeConfig::new(data_dir.join("mesh"), "phone");
+                let cfg = aetherion_mesh::NodeConfig::new(
+                    data_dir.join("mesh"),
+                    aetherion_device::get(&handle).and_then(|device| device.device_name()).unwrap_or_else(|_| "Phone".into()),
+                );
                 let mut providers: Vec<Arc<dyn aetherion_mesh::Provider>> = vec![];
                 if let Ok(device) = aetherion_device::get(&handle) {
                     providers.push(Arc::new(aicore::provider(device.clone())));

@@ -4,9 +4,10 @@
 devices you already own so they can share local AI models and one library of documents. Your
 phone asks, your laptop answers, and your documents and questions stay on your devices.
 
-[![inferN on a Mac and a Pixel 9: devices, the shared library, and questions answered by either one's model](docs/media/real-pixel-tour.gif)](https://infern.pune411.workers.dev/#demo)
+[![inferN on a Mac, a Pixel 9 and an Amazfit watch: devices, the shared library, and questions answered by the Mac's or the phone's model](docs/media/tour-with-watch.gif)](https://infern.pune411.workers.dev/#demo)
 
-*A real Mac and Pixel 9 on one Wi-Fi network. Navigation is sped up where marked; answers are in real time.*
+*A real Mac and Pixel 9 on one Wi-Fi network. Navigation is sped up where marked; answers are in real time.
+The watch scene is made from screenshots of a real Amazfit Active 2.*
 
 > **Status: early.** It works for 2–3 devices on one network with the app open. See
 > [Limits](#limits).
@@ -22,6 +23,8 @@ phone asks, your laptop answers, and your documents and questions stay on your d
 - **Keeps to your limit.** Each question can stay on this device, or go to your paired devices.
 - **Moves on when a device drops out.** The same question goes to the next device that can answer.
 - **Works without a router.** A phone can start an offline hotspot that a Mac joins in one tap.
+- **Asks from an Amazfit watch.** Pick a device on the watch, ask, and read a short answer. Not in a
+  release yet: [build it from source](#amazfit-watch).
 
 ## Install
 
@@ -66,6 +69,23 @@ For Android you also need the Android SDK and NDK, and Rust from [rustup](https:
 cd app && npm ci && npx tauri android build --apk --target aarch64
 ```
 
+### Amazfit watch
+
+The watch app in `watch/` talks to inferN on your Android phone through the Zepp app. It needs a round
+watch with Zepp OS API level 4.0 or later, and has been tested only on an Active 2. inferN on the phone
+must be built from this source too, or the watch won't be listed under **Devices**.
+
+1. In the Zepp app, open **Profile → Settings → About** and tap the Zepp icon seven times to turn on
+   Developer Mode.
+2. Run this, choose your watch, and scan the code from **Developer Mode → Mini Program → Scan**:
+
+   ```bash
+   cd watch && npm ci && npm run login && npm run preview
+   ```
+
+3. Open inferN on the phone, then on the watch. Tap the top to pick a device and **Ask** to speak or
+   type. Where Zepp has no voice input, the keyboard opens instead.
+
 **From the terminal, or an AI assistant:**
 
 ```bash
@@ -99,7 +119,10 @@ and it works with no internet at all.
   the phone, but ML Kit
   [sends Google usage and diagnostic data](https://developers.google.com/ml-kit/android-data-disclosure),
   such as the device model, app version and performance.
-- The control API has no login. It answers only on the device itself unless you open it.
+- The control API has no login. It answers only on the device itself unless you open it. Any app on that
+  device can use it, which is how the watch app connects.
+- Everyone on the same network can see the name of a device running inferN.
+- If you speak to the watch, Zepp turns the speech into text, possibly on its servers.
 - No security audit. Don't rely on it for anything safety-critical.
 
 ## Development
@@ -109,8 +132,8 @@ cargo test --workspace
 cd app && npm run tauri dev
 ```
 
-The mesh is in `crates/mesh`, the local server in `crates/server`, and the app (React and Tauri 2)
-in `app/`. [`MESH.md`](MESH.md) describes the protocol. *Aetherion* is the internal codename, so it
+The mesh is in `crates/mesh`, the local server in `crates/server`, the app (React and Tauri 2) in
+`app/`, and the Amazfit app in `watch/`. [`MESH.md`](MESH.md) describes the protocol. *Aetherion* is the internal codename, so it
 appears in crate names and the bundle id.
 
 ## License

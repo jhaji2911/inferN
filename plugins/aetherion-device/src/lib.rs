@@ -29,6 +29,19 @@ impl<R: Runtime> Clone for DevicePlugin<R> {
 }
 
 impl<R: Runtime> DevicePlugin<R> {
+    /// The name the owner gave this phone.
+    pub fn device_name(&self) -> Result<String, String> {
+        #[cfg(mobile)]
+        {
+            return mobile::device_name(&self.0);
+        }
+        #[cfg(not(mobile))]
+        {
+            let _ = &self.0;
+            Err("only the phone app asks for this".into())
+        }
+    }
+
     /// Keep running in the background (Android); nothing elsewhere.
     pub fn start_background(&self) -> Result<(), String> {
         #[cfg(mobile)]

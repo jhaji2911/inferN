@@ -466,6 +466,13 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
      */
     // ---- background and notifications ----------------------------------------
 
+    /** The name set in Android's settings ("Asha's Pixel"), or the model. */
+    @Command
+    fun deviceName(invoke: Invoke) {
+        val chosen = android.provider.Settings.Global.getString(activity.contentResolver, "device_name")
+        invoke.resolve(JSObject().put("name", if (chosen.isNullOrBlank()) Build.MODEL else chosen))
+    }
+
     /** Keep this phone's node running with the app in the background. */
     @Command
     fun startBackground(invoke: Invoke) {

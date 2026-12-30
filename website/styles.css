@@ -431,3 +431,6 @@ footer { display: flex; justify-content: space-between; align-items: center; gap
   .reveal { opacity: 1; transform: none; filter: none; }
   .headline .word { opacity: 1; transform: none; }
 }
+
+.demo-note { max-width: 640px; margin: 28px auto 0; text-align: center; font-size: 15px; }
+.demo-note a { color: var(--blue); }

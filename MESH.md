@@ -126,6 +126,19 @@ retaining prompt content.
   to search for when the prompt carries a whole conversation). The stream emits
   the retrieved passages as a `context` update before routing.
 
+## Accessories
+
+A watch is not a node: it has no keys and runs no models. Its app sends requests to the control API of
+the phone it is linked to (`POST /infer`, with `strategy: {"specific": id}` to pick a device), so they
+follow the same privacy and routing rules as the phone's own.
+
+It also introduces itself with `POST /accessories {id, name, kind}`. The node keeps the last eight in
+memory and includes them in its `capabilities` reply, so paired devices can show the watch and which
+device it goes through. This is display only and grants nothing.
+
+A `capabilities` reply also carries the device's current name and platform. Peers store both, so a
+renamed device shows its new name without pairing again.
+
 ## Source library
 
 The library is a replicated store, not a hosted database: every node keeps a
