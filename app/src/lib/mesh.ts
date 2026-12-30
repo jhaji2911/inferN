@@ -45,6 +45,8 @@ export interface NearbyView {
 export interface PeerView {
   node_id: string;
   name: string;
+  /** Empty until the device has been reached once. */
+  platform?: string;
   online: boolean;
   rtt_ms?: number;
   failures: number;
@@ -102,6 +104,16 @@ export interface MeshEvent {
   message: string;
 }
 
+/** A watch or similar that uses the mesh through one of the devices. */
+export interface Accessory {
+  id: string;
+  name: string;
+  kind: string;
+  last_seen: number;
+  via_id: string;
+  via: string;
+}
+
 export interface Snapshot {
   me: SelfView;
   nearby: NearbyView[];
@@ -109,6 +121,7 @@ export interface Snapshot {
   events: MeshEvent[];
   knowledge?: LibraryStats;
   pair_requests?: PairRequest[];
+  accessories?: Accessory[];
 }
 
 export interface ContextItem {

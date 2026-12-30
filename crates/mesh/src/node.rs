@@ -103,6 +103,7 @@ pub struct NearbyView {
 pub struct PeerView {
     pub node_id: String,
     pub name: String,
+    pub platform: String,
     pub online: bool,
     pub rtt_ms: Option<u64>,
     pub failures: u32,
@@ -175,6 +176,24 @@ pub struct Snapshot {
     pub events: Vec<Event>,
     pub knowledge: LibraryStats,
     pub pair_requests: Vec<PairRequestView>,
+    /// Watches and the like, on this device and on connected ones.
+    pub accessories: Vec<AccessoryView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccessoryView {
+    #[serde(flatten)]
+    pub accessory: Accessory,
+    /// The node it goes through.
+    pub via_id: String,
+    pub via: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccessoryHello {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -315,6 +334,7 @@ struct PairSession {
     key: Vec<u8>,
     initiator_id: String,
     initiator_name: String,
+    initiator_platform: String,
     /// Where the initiator says its AMP port is reachable, so the responder can
     /// dial back even when discovery does not cross the network.
     initiator_addrs: Vec<String>,
@@ -344,6 +364,7 @@ struct PeerState {
     knowledge_digest: Option<String>,
     ocr: Option<String>,
     vision: Option<String>,
+    accessories: Vec<Accessory>,
 }
 
 pub struct Node {
@@ -364,6 +385,7 @@ pub struct Node {
     checks: Mutex<HashMap<String, ProviderCheck>>,
     verifying: Mutex<HashSet<String>>,
     pair_requests: Mutex<Vec<PairRequestView>>,
+    accessories: Mutex<Vec<Accessory>>,
     last_pair_request: Mutex<Option<Instant>>,
     syncing: Mutex<HashSet<String>>,
     port: u16,
@@ -375,6 +397,13 @@ pub struct Node {
 }
 
 type ApiError = (StatusCode, String);
+
+/// Kept per node; more than anyone wears.
+const MAX_ACCESSORIES: usize = 8;
+
+fn clean_accessory(a: &Accessory) -> Accessory {
+    Accessory { id: clean_label(&a.id, 64), name: clean_label(&a.name, 48), kind: clean_label(&a.kind, 24), last_seen: a.last_seen }
+}
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -417,6 +446,7 @@ impl Node {
             checks: Mutex::new(HashMap::new()),
             verifying: Mutex::new(HashSet::new()),
             pair_requests: Mutex::new(Vec::new()),
+            accessories: Mutex::new(Vec::new()),
             last_pair_request: Mutex::new(None),
             syncing: Mutex::new(HashSet::new()),
             cfg,
@@ -978,6 +1008,7 @@ impl Node {
         let peer = TrustedPeer {
             node_id: responder_id.clone(),
             name: clean_label(&responder.descriptor.name, 48),
+            platform: clean_label(&responder.descriptor.platform, 24),
             psk: pairing::derive_psk(&key, self.id(), &responder_id),
             paired_at: now_ms(),
             last_addr: Some(addr.to_string()),
@@ -1117,14 +1148,18 @@ impl Node {
             let result = self.rpc(&peer.node_id, &Op::Capabilities, Duration::from_millis(2500));
             let mut transition: Option<String> = None;
             let mut remote_digest: Option<String> = None;
+            let mut identity: Option<(String, String)> = None;
             {
                 let mut map = self.peers.lock().unwrap_or_else(|p| p.into_inner());
                 let state = map.entry(peer.node_id.clone()).or_default();
                 match result {
                     Ok((Reply::Capabilities { capabilities }, rtt)) => {
+                        let name = clean_label(&capabilities.name, 48);
                         if !state.online {
-                            transition = Some(format!("{} is online", peer.name));
+                            transition = Some(format!("{name} is online"));
                         }
+                        identity = Some((name, clean_label(&capabilities.platform, 24)));
+                        state.accessories = capabilities.accessories.iter().take(MAX_ACCESSORIES).map(clean_accessory).collect();
                         state.online = true;
                         state.rtt_ms = Some(rtt);
                         state.last_error = None;
@@ -1151,6 +1186,9 @@ impl Node {
                         state.last_error = Some(e);
                     }
                 }
+            }
+            if let Some((name, platform)) = identity {
+                self.trust.lock().unwrap_or_else(|p| p.into_inner()).set_identity(&peer.node_id, &name, &platform);
             }
             if let Some(message) = transition {
                 self.emit("peer", message);
@@ -1292,6 +1330,26 @@ impl Node {
         }
     }
 
+    // ---- accessories ---------------------------------------------------------
+
+    /// Record that a watch (or similar) is using this node.
+    pub fn accessory_seen(&self, hello: AccessoryHello) {
+        let seen = clean_accessory(&Accessory { id: hello.id, name: hello.name, kind: hello.kind, last_seen: now_ms() });
+        let mut list = self.accessories.lock().unwrap_or_else(|p| p.into_inner());
+        let known = list.iter().any(|a| a.id == seen.id);
+        list.retain(|a| a.id != seen.id);
+        list.insert(0, seen.clone());
+        list.truncate(MAX_ACCESSORIES);
+        drop(list);
+        if !known {
+            self.emit("peer", format!("{} connected through this device", seen.name));
+        }
+    }
+
+    fn own_accessories(&self) -> Vec<Accessory> {
+        self.accessories.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     // ---- snapshot ------------------------------------------------------------
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1332,6 +1390,16 @@ impl Node {
 
         let states = self.peers.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let library = self.knowledge.stats();
+        let via = |id: &str, name: &str, list: Vec<Accessory>| {
+            let (via_id, via) = (id.to_string(), name.to_string());
+            list.into_iter().map(move |accessory| AccessoryView { accessory, via_id: via_id.clone(), via: via.clone() })
+        };
+        let mut accessories: Vec<AccessoryView> = via(&me.node_id, &me.name, self.own_accessories()).collect();
+        for peer in &trusted {
+            if let Some(state) = states.get(&peer.node_id).filter(|state| state.online) {
+                accessories.extend(via(&peer.node_id, &peer.name, state.accessories.clone()));
+            }
+        }
         let peers = trusted
             .iter()
             .map(|peer| {
@@ -1339,6 +1407,7 @@ impl Node {
                 PeerView {
                     node_id: peer.node_id.clone(),
                     name: peer.name.clone(),
+                    platform: peer.platform.clone(),
                     online: state.online,
                     rtt_ms: state.rtt_ms,
                     failures: state.failures,
@@ -1360,7 +1429,7 @@ impl Node {
         } else {
             Vec::new()
         };
-        Snapshot { me, nearby, peers, events, knowledge: library, pair_requests }
+        Snapshot { me, nearby, peers, events, knowledge: library, pair_requests, accessories }
     }
 
     // ---- inference -----------------------------------------------------------
@@ -1583,6 +1652,7 @@ impl Node {
                     ocr: ocr::engine().map(|engine| engine.label()),
                     vision: vision::engine(),
                     knowledge_digest: self.knowledge.digest(),
+                    accessories: self.own_accessories(),
                 },
             },
             Op::Describe { name: _, data } => match ocr::decode(&data).and_then(|bytes| vision::describe(&bytes, None)) {
@@ -1801,6 +1871,7 @@ where
         .route("/pairing/forget", post(h_forget::<S>))
         .route("/peers/addrs", post(h_peer_addrs::<S>))
         .route("/pairing/request", post(h_request_pairing::<S>))
+        .route("/accessories", post(h_accessory::<S>))
         .route("/providers/verify", post(h_verify::<S>))
         .route("/infer", post(h_infer::<S>))
         .route("/infer/stream", post(h_infer_stream::<S>))
@@ -1899,6 +1970,7 @@ async fn h_pair_start(
             key,
             initiator_id,
             initiator_name: clean_label(&req.initiator.descriptor.name, 48),
+            initiator_platform: clean_label(&req.initiator.descriptor.platform, 24),
             initiator_addrs: req.initiator.addrs.clone(),
             created: Instant::now(),
         },
@@ -1986,6 +2058,7 @@ async fn h_pair_finish(
     let peer = TrustedPeer {
         node_id: session.initiator_id.clone(),
         name: session.initiator_name.clone(),
+        platform: session.initiator_platform.clone(),
         psk: pairing::derive_psk(&session.key, &session.initiator_id, n.id()),
         paired_at: now_ms(),
         last_addr: session.initiator_addrs.first().cloned(),
@@ -2025,6 +2098,14 @@ where
     Arc<Node>: FromRef<S>,
 {
     Json(Arc::<Node>::from_ref(&state).snapshot())
+}
+
+async fn h_accessory<S>(State(state): State<S>, Json(hello): Json<AccessoryHello>) -> StatusCode
+where
+    Arc<Node>: FromRef<S>,
+{
+    Arc::<Node>::from_ref(&state).accessory_seen(hello);
+    StatusCode::NO_CONTENT
 }
 
 async fn h_providers<S>(State(state): State<S>) -> Json<Vec<ProviderInfo>>

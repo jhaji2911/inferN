@@ -106,6 +106,22 @@ pub struct Capabilities {
     /// Fingerprint of this node's source library; peers pull when it differs.
     #[serde(default)]
     pub knowledge_digest: String,
+    /// Things that reach the mesh through this node, such as a watch.
+    #[serde(default)]
+    pub accessories: Vec<Accessory>,
+}
+
+/// Something that uses the mesh through a node without being one: it holds no
+/// keys and runs no models. A watch app talking to its phone is one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Accessory {
+    pub id: String,
+    pub name: String,
+    /// `watch`, for now.
+    pub kind: String,
+    /// When its node last heard from it, in Unix milliseconds.
+    #[serde(default)]
+    pub last_seen: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

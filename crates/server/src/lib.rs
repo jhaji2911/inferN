@@ -25,6 +25,21 @@ pub fn data_dir_from_env() -> PathBuf {
 /// it: they use the sealed mesh port.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 
+/// What the owner calls this computer, as other devices should show it.
+pub fn computer_name() -> String {
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program).args(args).output().ok()?;
+        let name = String::from_utf8(output.stdout).ok()?.trim().to_string();
+        (output.status.success() && !name.is_empty()).then_some(name)
+    };
+    let name = if cfg!(target_os = "macos") {
+        run("/usr/sbin/scutil", &["--get", "ComputerName"])
+    } else {
+        run("hostname", &[])
+    };
+    name.unwrap_or_else(|| "Computer".into())
+}
+
 #[derive(Debug, Clone)]
 pub struct CellConfig {
     pub data_dir: PathBuf,
@@ -38,7 +53,7 @@ impl CellConfig {
         Self {
             data_dir: data_dir.into(),
             addr: DEFAULT_ADDR.into(),
-            name: "laptop".into(),
+            name: computer_name(),
         }
     }
 }

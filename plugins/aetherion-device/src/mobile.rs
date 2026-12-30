@@ -116,6 +116,17 @@ pub fn hotspot<R: Runtime>(handle: &PluginHandle<R>, command: &str) -> Result<se
     Ok(value)
 }
 
+/// The phone's own name, as set in Android's settings, or its model.
+pub fn device_name<R: Runtime>(handle: &PluginHandle<R>) -> Result<String, String> {
+    let value: serde_json::Value = handle.run_mobile_plugin("deviceName", ()).map_err(|e| e.to_string())?;
+    value
+        .get("name")
+        .and_then(|name| name.as_str())
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "the phone has no name".into())
+}
+
 /// Keep the app (and its node) running in the background.
 pub fn start_background<R: Runtime>(handle: &PluginHandle<R>) -> Result<(), String> {
     let _: serde_json::Value = handle.run_mobile_plugin("startBackground", ()).map_err(|e| e.to_string())?;

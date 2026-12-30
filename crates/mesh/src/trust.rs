@@ -8,6 +8,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 pub struct TrustedPeer {
     pub node_id: String,
     pub name: String,
+    /// Operating system it reported; empty until it has been reached once.
+    #[serde(default)]
+    pub platform: String,
     /// Hex pairwise key derived during pairing. Never leaves this device.
     pub psk: String,
     pub paired_at: u64,
@@ -60,6 +63,18 @@ impl TrustStore {
             self.save()?;
         }
         Ok(removed)
+    }
+
+    /// Keep the name and platform a peer reports for itself, so renaming a
+    /// device shows up on the devices already paired with it.
+    pub fn set_identity(&mut self, node_id: &str, name: &str, platform: &str) {
+        if let Some(peer) = self.peers.get_mut(node_id) {
+            if peer.name != name || peer.platform != platform {
+                peer.name = name.to_string();
+                peer.platform = platform.to_string();
+                let _ = self.save();
+            }
+        }
     }
 
     pub fn set_last_addr(&mut self, node_id: &str, addr: &str) {
